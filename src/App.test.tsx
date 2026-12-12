@@ -147,6 +147,34 @@ describe("App: edição por teclado", () => {
   });
 });
 
+describe("App: criação de mapa", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    delete (window as { __TAURI__?: unknown }).__TAURI__;
+    vi.restoreAllMocks();
+  });
+
+  it("cria um mapa em branco sem nós nem conexões", async () => {
+    const existing = createMap("Existente", "Livre");
+    localStorage.setItem("apamind.v6", JSON.stringify({ active: existing.id, maps: [existing] }));
+
+    render(<App />);
+    await screen.findByTestId("canvas");
+
+    fireEvent.click(screen.getByRole("button", { name: "+ Novo" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Mapa em branco" }));
+    fireEvent.click(screen.getByRole("button", { name: "Criar mapa" }));
+
+    await waitFor(() => {
+      const saved = JSON.parse(localStorage.getItem("apamind.v6")!);
+      expect(saved.maps).toHaveLength(2);
+      const blank = saved.maps.find((m: { nodes: unknown[] }) => m.nodes.length === 0);
+      expect(blank).toBeTruthy();
+      expect(blank.edges).toHaveLength(0);
+    });
+  });
+});
+
 describe("App: geometria das conexões", () => {
   beforeEach(() => {
     localStorage.clear();

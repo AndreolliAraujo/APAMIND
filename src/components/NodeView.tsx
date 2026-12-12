@@ -1,6 +1,7 @@
 import { memo } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from "react";
 import { ATTACH_ICONS, type MNode } from "../core/model";
+import { nodeBox } from "../core/nodeMetrics";
 import { iconBg, shapeClass } from "../ui/theme";
 import { MINIMAL_NODE_WIDTH, minimalNodeClass, minimalNodeColor } from "../ui/minimal";
 import { MinimalNodeBody } from "./MinimalNodeBody";
@@ -55,6 +56,7 @@ function NodeViewImpl({
   cursor,
   actions,
 }: NodeViewProps) {
+  const box = nodeBox(node);
   return (
     <div
       className={
@@ -62,7 +64,7 @@ function NodeViewImpl({
           ? minimalNodeClass(isRoot, isSelected)
           : `group absolute flex items-center gap-3 border p-3 shadow-xl transition-shadow select-none
         ${shapeClass(node.shape)}
-        ${node.shape === "circle" ? "w-36 h-36 flex-col justify-center text-center !gap-1.5 !p-3" : "min-w-[10rem] max-w-[16rem]"}
+        ${node.shape === "circle" ? "w-36 h-36 flex-col justify-center text-center !gap-1.5 !p-3" : ""}
         ${
           isSelected
             ? `border-indigo-400 shadow-indigo-500/25 ring-2 ring-indigo-400/25 z-10 ${isDark ? "bg-slate-900/90" : "bg-white/95"}`
@@ -74,6 +76,9 @@ function NodeViewImpl({
       style={{
         left: node.x,
         top: node.y,
+        // Largura determinística (a mesma usada pela exportação e pela ancoragem
+        // das conexões); a altura cresce com o texto, sem truncar.
+        ...(node.shape === "circle" ? {} : { width: box.width }),
         transform: `translate(-50%, -50%) scale(${node.scale ?? 1})`,
         cursor: cursor === "grabbing" ? "grabbing" : "grab",
         ...(minimal ? { color: minimalNodeColor(isRoot) } : {}),
@@ -129,10 +134,12 @@ function NodeViewImpl({
                 className={`w-full rounded-lg border px-2 py-1 text-sm font-semibold outline-none ${isDark ? "border-indigo-400/60 bg-slate-800/80 text-white" : "border-indigo-500/50 bg-white text-slate-900"}`}
               />
             ) : (
-              <div className="text-sm font-semibold truncate">{node.title}</div>
+              <div className="text-sm font-semibold leading-snug break-words">{node.title}</div>
             )}
             {node.note && !isEditing && (
-              <div className={`text-xs mt-0.5 truncate ${isDark ? "text-slate-400" : "text-slate-500"}`}>
+              <div
+                className={`mt-0.5 line-clamp-2 text-xs leading-snug break-words ${isDark ? "text-slate-400" : "text-slate-500"}`}
+              >
                 {node.note}
               </div>
             )}

@@ -1,5 +1,6 @@
 import type { MMap } from "../../core/model";
 import { edgePath } from "../../core/geometry";
+import { edgeAnchors, nodeBox } from "../../core/nodeMetrics";
 import {
   MINIMAL_COLORS,
   MINIMAL_NODE_WIDTH,
@@ -75,13 +76,14 @@ export function exportSVG(map: MMap, themeDark = true) {
     const s = map.nodes.find((n) => n.id === e.source);
     const t = map.nodes.find((n) => n.id === e.target);
     if (!s || !t) return;
-    svg += `<path d="${edgePath(s.x, s.y, t.x, t.y, e.routing)}" fill="none" stroke="${stroke}" stroke-width="2" stroke-linecap="round"/>`;
+    const anchors = edgeAnchors(s, t);
+    svg += `<path d="${edgePath(anchors.sx, anchors.sy, anchors.tx, anchors.ty, e.routing)}" fill="none" stroke="${stroke}" stroke-width="2" stroke-linecap="round"/>`;
   });
 
   map.nodes.forEach((n) => {
-    const r = n.shape === "circle" ? 50 : 60;
-    const ry = n.shape === "circle" ? 50 : 32;
-    svg += `<rect x="${n.x - r}" y="${n.y - ry}" width="${r * 2}" height="${ry * 2}" rx="${n.shape === "circle" ? r : 14}" fill="${themeDark ? "rgba(15,23,42,0.85)" : "rgba(255,255,255,0.9)"}" stroke="${themeDark ? "rgba(255,255,255,0.15)" : "rgba(0,0,0,0.1)"}" stroke-width="1"/>`;
+    const box = nodeBox(n);
+    const rx = n.shape === "circle" ? box.width / 2 : 14;
+    svg += `<rect x="${n.x - box.width / 2}" y="${n.y - box.height / 2}" width="${box.width}" height="${box.height}" rx="${rx}" fill="${themeDark ? "rgba(15,23,42,0.85)" : "rgba(255,255,255,0.9)"}" stroke="${themeDark ? "rgba(255,255,255,0.15)" : "rgba(0,0,0,0.1)"}" stroke-width="1"/>`;
     svg += `<text x="${n.x}" y="${n.y + 4}" text-anchor="middle" fill="${text}" font-size="13" font-family="sans-serif" font-weight="600">${esc(n.title)}</text>`;
   });
 

@@ -24,10 +24,12 @@ import {
 } from "./core/model";
 import { collectBrokenMapLinks, countMapReferences, normalizeReferenceKey } from "./core/references";
 import { edgePath } from "./core/geometry";
+import { edgeAnchors } from "./core/nodeMetrics";
 import { TONES, TONE_HEX, SHAPES, iconBg } from "./ui/theme";
 import { createMap } from "./core/templates";
 import { PRESETS, presetById, presetDecoration, presetEdgePath, timelineAxisY } from "./core/presets";
 import { PresetPreview } from "./components/PresetPreview";
+import { TemplatePreview } from "./components/TemplatePreview";
 import {
   loadWs,
   saveWs,
@@ -142,6 +144,17 @@ const SHORTCUTS: { keys: string; action: string }[] = [
   { keys: "Ctrl+/", action: "Mostrar/ocultar atalhos" },
   { keys: "F", action: "Ajustar o mapa à tela" },
 ];
+
+// Cor da conexão pelo ramo: usa o tom do nó de origem. O sentinel de "sem cor"
+// (índice 16, transparente) mantém a cor padrão da interface.
+function branchStroke(tone: number, isDark: boolean, hover: boolean): string {
+  const hex = TONE_HEX[tone];
+  if (!hex || hex === "transparent") {
+    if (hover) return isDark ? "rgba(165,180,252,0.85)" : "rgba(79,70,229,0.75)";
+    return isDark ? "rgba(165,180,252,0.4)" : "rgba(79,70,229,0.3)";
+  }
+  return hexToRgba(hex, hover ? 0.95 : isDark ? 0.6 : 0.5);
+}
 
 // ── Markdown renderer (simple) ─────────────────────────────────────
 
@@ -337,6 +350,8 @@ export default function App() {
   const [connectLine, setConnectLine] = useState<{ sourceId: string; mx: number; my: number } | null>(null);
   const [lassoRect, setLassoRect] = useState<{ sx: number; sy: number; ex: number; ey: number } | null>(null);
   const [cursor, setCursor] = useState<"grab" | "grabbing" | "crosshair" | "default">("grab");
+  // Guias de alinhamento exibidas durante o arrasto (coordenadas de mundo).
+  const [guides, setGuides] = useState<{ x: number | null; y: number | null }>({ x: null, y: null });
 
   // Context menu & modals
   const [ctx, setCtx] = useState<CtxMenu>(null);
@@ -345,6 +360,7 @@ export default function App() {
   const [showModal, setShowModal] = useState(false);
   const [draftTitle, setDraftTitle] = useState("");
   const [draftTpl, setDraftTpl] = useState<TemplateName>("Modelo A");
+  const [draftBlank, setDraftBlank] = useState(false);
   const [showExport, setShowExport] = useState(false);
   const [showImport, setShowImport] = useState(false);
 
@@ -769,10 +785,10 @@ export default function App() {
     x: number,
     y: number,
     parentId?: string,
-    options: { startEditing?: boolean; title?: string; note?: string } = {},
+    options: { startEditing?: boolean; title?: string; note?: string; tone?: number } = {},
   ) {
     pushUndo();
-    const n = mkNode(options.title ?? "Nova ideia", options.note ?? "", x, y, TONES.length - 1);
+    const n = mkNode(options.title ?? "Nova ideia", options.note ?? "", x, y, options.tone ?? TONES.length - 1);
     updMap((m) => ({ ...addNodeToMap(m, n, parentId), ts: new Date().toISOString() }));
     setSel(new Set([n.id]));
     setEditField("title");
@@ -790,8 +806,10 @@ export default function App() {
 
   function addChildNode(parentId: string, options: { startEditing?: boolean } = {}) {
     const slot = childSlot(parentId);
-    if (!slot) return;
-    addNodeAt(slot.x, slot.y, parentId, { startEditing: options.startEditing ?? true });
+    const parent = nodeMap.get(parentId);
+    if (!slot || !parent) return;
+    // O filho herda o tom do pai: o ramo nasce com uma cor só, sem escolha manual.
+    addNodeAt(slot.x, slot.y, parentId, { startEditing: options.startEditing ?? true, tone: parent.tone });
   }
 
   // Irmão herda o pai do nó; raiz sem pai ganha um vizinho livre.
@@ -800,10 +818,13 @@ export default function App() {
     if (!node) return;
     const parentId = parentMap.get(id);
     if (!parentId) {
-      addNodeAt(node.x + 260, node.y + 140, undefined, { startEditing: options.startEditing ?? true });
+      addNodeAt(node.x + 260, node.y + 140, undefined, {
+        startEditing: options.startEditing ?? true,
+        tone: node.tone,
+      });
       return;
     }
-    addNodeAt(node.x, node.y + 96, parentId, { startEditing: options.startEditing ?? true });
+    addNodeAt(node.x, node.y + 96, parentId, { startEditing: options.startEditing ?? true, tone: node.tone });
   }
 
   function deleteNodes(ids: Set<string>) {
@@ -1025,6 +1046,7 @@ export default function App() {
   function openCreateModal() {
     setDraftTitle(`Novo mapa ${ws.maps.length + 1}`);
     setDraftTpl("Modelo A");
+    setDraftBlank(false);
     setShowModal(true);
   }
 
@@ -1033,7 +1055,9 @@ export default function App() {
     // O tema nasce com o mapa: Minimalista tem o seu próprio, os demais herdam
     // o tema atual — e isso não altera o tema dos outros mapas.
     const theme = isMinimal ? { dark: false, background: MINIMAL_BACKGROUND } : { dark: isDark, background };
-    const m = { ...createMap(draftTitle.trim() || `Novo mapa ${ws.maps.length + 1}`, draftTpl), theme };
+    const base = createMap(draftTitle.trim() || `Novo mapa ${ws.maps.length + 1}`, draftTpl);
+    // "Mapa em branco" parte do mesmo objeto, mas sem nós nem conexões.
+    const m = draftBlank ? { ...base, nodes: [], edges: [], theme } : { ...base, theme };
     if (isMinimal) {
       setIsDark(false);
       setBackground(MINIMAL_BACKGROUND);
@@ -1123,8 +1147,30 @@ export default function App() {
       const v = vpRef.current;
       const wx = (e.clientX - r.left - v.x) / v.zoom;
       const wy = (e.clientY - r.top - v.y) / v.zoom;
-      const nx = wx + d.ox,
-        ny = wy + d.oy;
+      let nx = wx + d.ox;
+      let ny = wy + d.oy;
+
+      // Encaixe e guias: alinha o centro do nó arrastado ao centro de um vizinho
+      // próximo. Só para arrasto individual; em grupo o encaixe atrapalharia.
+      let gx: number | null = null;
+      let gy: number | null = null;
+      if (d.initials.size === 1) {
+        const current = wsRef.current.maps.find((m) => m.id === wsRef.current.active);
+        const threshold = 6 / v.zoom;
+        for (const other of current?.nodes ?? []) {
+          if (d.initials.has(other.id)) continue;
+          if (Math.abs(other.x - nx) <= threshold) {
+            nx = other.x;
+            gx = other.x;
+          }
+          if (Math.abs(other.y - ny) <= threshold) {
+            ny = other.y;
+            gy = other.y;
+          }
+        }
+      }
+      setGuides((prev) => (prev.x === gx && prev.y === gy ? prev : { x: gx, y: gy }));
+
       const orig = d.initials.get(d.nodeId)!;
       const ddx = nx - orig.x,
         ddy = ny - orig.y;
@@ -1188,6 +1234,7 @@ export default function App() {
         applyDragFrame();
       }
       const d = dragRef.current;
+      if (d?.type === "drag") setGuides({ x: null, y: null });
       if (d?.type === "lasso") {
         const r = canvasRef.current?.getBoundingClientRect();
         if (r) {
@@ -2212,13 +2259,16 @@ export default function App() {
                   if (hidden) return null;
                   // Minimalista: curva curta + reta sublinhando o texto abaixo do nó.
                   const minimalShape = minimal ? minimalEdgeFor(map, edge) : null;
+                  // A conexão sai da borda dos nós (regra do eixo dominante), não do
+                  // centro: antes a linha atravessava o cartão e a exportação divergia.
+                  const anchors = edgeAnchors(s, t);
                   const d = minimalShape
                     ? minimalEdgePath(minimalShape)
                     : edge.routing
-                      ? edgePath(s.x, s.y, t.x, t.y, edge.routing)
+                      ? edgePath(anchors.sx, anchors.sy, anchors.tx, anchors.ty, edge.routing)
                       : activePreset
-                        ? presetEdgePath(activePreset, s.x, s.y, t.x, t.y, decorationAxisY)
-                        : edgePath(s.x, s.y, t.x, t.y);
+                        ? presetEdgePath(activePreset, anchors.sx, anchors.sy, anchors.tx, anchors.ty, decorationAxisY)
+                        : edgePath(anchors.sx, anchors.sy, anchors.tx, anchors.ty);
                   const hitD = minimalShape ? minimalEdgeHorizontal(minimalShape) : d;
                   const tipHidden = minimalShape && collapsed.has(t.id) ? minimalHiddenCount(t.id, map.edges) : 0;
                   const tipInteractive = minimalShape !== null && hasKids.has(t.id);
@@ -2229,7 +2279,7 @@ export default function App() {
                       <path
                         d={d}
                         fill="none"
-                        stroke={hi ? edgeHi : edgeClr}
+                        stroke={minimal ? (hi ? edgeHi : edgeClr) : branchStroke(s.tone, isDark, hi)}
                         strokeWidth={hi ? 3 : 2}
                         strokeLinecap="round"
                         strokeDasharray={dash}
@@ -2337,6 +2387,22 @@ export default function App() {
                 );
               })}
             </div>
+
+            {/* Guias de alinhamento (durante o arrasto) */}
+            {guides.x !== null && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 z-30 w-px bg-indigo-400/70"
+                style={{ left: vp.x + guides.x * vp.zoom }}
+              />
+            )}
+            {guides.y !== null && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 z-30 h-px bg-indigo-400/70"
+                style={{ top: vp.y + guides.y * vp.zoom }}
+              />
+            )}
 
             {/* Toolbar flutuante: só existe quando há um nó selecionado e fora de edição. */}
             {selected && editId !== selected.id && (
@@ -2992,7 +3058,7 @@ export default function App() {
         title="Criar novo mapa"
         description="Escolha um nome e um modelo"
         isDark={isDark}
-        size="lg"
+        size="xl"
         footer={
           <>
             <button onClick={() => setShowModal(false)} className={`rounded-xl border px-4 py-2 text-sm ${btn}`}>
@@ -3019,14 +3085,40 @@ export default function App() {
           className={`mt-1.5 w-full rounded-xl border px-4 py-2.5 text-sm outline-none ${inp}`}
         />
         <label className="mt-4 block text-xs text-slate-500">Modelo</label>
-        <div className="mt-2 grid grid-cols-3 gap-1.5 sm:grid-cols-4">
+        <div className="mt-2 grid max-h-[52vh] grid-cols-2 gap-2 overflow-y-auto pr-1 custom-scroll sm:grid-cols-3">
+          <button
+            onClick={() => {
+              setDraftBlank(true);
+              setDraftTpl("Livre");
+            }}
+            className={`overflow-hidden rounded-xl border p-2 text-left transition ${
+              draftBlank
+                ? "border-indigo-400 bg-indigo-500/15"
+                : isDark
+                  ? "border-white/10 hover:border-white/25"
+                  : "border-black/10 hover:border-black/20"
+            }`}
+          >
+            <TemplatePreview template="Livre" blank isDark={isDark} />
+            <span className="mt-1.5 block px-0.5 text-xs font-semibold">Mapa em branco</span>
+          </button>
           {TEMPLATES.map((t) => (
             <button
               key={t}
-              onClick={() => setDraftTpl(t)}
-              className={`rounded-xl border px-2 py-2 text-xs transition ${draftTpl === t ? "border-indigo-400 bg-indigo-500/15 text-indigo-200" : btn}`}
+              onClick={() => {
+                setDraftBlank(false);
+                setDraftTpl(t);
+              }}
+              className={`overflow-hidden rounded-xl border p-2 text-left transition ${
+                !draftBlank && draftTpl === t
+                  ? "border-indigo-400 bg-indigo-500/15"
+                  : isDark
+                    ? "border-white/10 hover:border-white/25"
+                    : "border-black/10 hover:border-black/20"
+              }`}
             >
-              {TEMPLATE_LABELS[t]}
+              <TemplatePreview template={t} isDark={isDark} />
+              <span className="mt-1.5 block px-0.5 text-xs font-semibold">{TEMPLATE_LABELS[t]}</span>
             </button>
           ))}
         </div>
