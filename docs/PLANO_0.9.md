@@ -150,4 +150,16 @@ espaço em disco e limpeza de órfãos. Só entra se o uso real mostrar necessid
   2.394.554 bytes, SHA-256 `CF9F057D801B50CE025D94A892B9163A7F024B248BBF82AAA2D1F86A29C4BAB7`.
 - Branch `feat/0.9.0` publicada; PR a abrir em
   `https://github.com/AndreolliAraujo/APAMIND/pull/new/feat/0.9.0`.
-- Próxima: **0.9.1 (A2)**.
+
+## 0.9.1 — registros de execução
+
+- **2026-12-12** — tag `rollback/pre-0.9.1` criada; branch `feat/0.9.1`.
+- **0.9.1 (A2) concluída**: conexões ancoradas na borda (`edgeAnchors`), cor do ramo pelo tom da
+  origem (com variante de hover e tema), nós com largura determinística e quebra de linha
+  (`nodeBox`), guias de alinhamento com encaixe (centro-a-centro, limiar 6 px sensível ao zoom) e
+  galeria de modelos com miniaturas SVG + "Mapa em branco". 245 testes verdes; nenhuma mudança no
+  formato do workspace.
+- **Desvios registrados**: `EdgeLayer` (extração da camada de arestas), seta/rótulo na aresta e o
+  redesenho completo da sidebar ficaram fora desta entrega (baixo valor vs. risco). A sidebar
+  recebeu apenas ajustes leves; o overflow do cabeçalho ficou para uma entrega futura.
+- Próxima: **0.9.2 (B1 + D1)**.

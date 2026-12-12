@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.9.1 — 2026-12-12
+
+Segunda entrega do plano 0.9 (pacote A2): refinamento visual das conexões e galeria de modelos.
+O formato do workspace não mudou; mapas existentes abrem normalmente.
+
+### Novidades
+
+- **Conexões ancoradas na borda**: as linhas entre nós agora partem e chegam na borda do nó
+  (lado dominante do deslocamento), em vez de ligarem os centros. Vale no canvas, SVG, PNG, HTML
+  e impressão.
+- **Cor do ramo pela origem**: a cor da conexão acompanha o tom do nó de origem, com variante para
+  hover; o tema claro/escuro ajusta o contraste automaticamente.
+- **Nós com largura determinística e quebra de linha**: a largura é calculada pelo conteúdo
+  (mínimo 168, máximo 256), a altura acompanha o texto e títulos/notas quebram em vez de cortar.
+- **Guias de alinhamento**: ao arrastar um nó, linhas-guia aparecem quando o centro dele alinha ao
+  centro de outro nó (limiar de 6 px sensível ao zoom), com leve encaixe.
+- **Galeria de modelos** na criação de mapa, com miniaturas SVG de cada modelo e a opção
+  **Mapa em branco** para começar do zero.
+
+### Interno
+
+- `src/core/nodeMetrics.ts` centraliza as métricas de nó (`nodeBox`) e a ancoragem de arestas
+  (`edgeAnchors`), compartilhadas entre canvas e exportadores.
+- Novo componente `TemplatePreview` para as miniaturas da galeria.
+- Filhos herdam o tom do pai ao nascer.
+- Testes novos para métricas de nó e criação de mapa em branco. Suíte com 245 testes.
+
 ## 0.9.0 — 2026-12-12
 
 Primeira entrega do plano 0.9: base visual (pacote D0) e edição por teclado (pacote A1).

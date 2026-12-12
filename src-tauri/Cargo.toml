@@ -1,6 +1,6 @@
 [package]
 name = "apamind"
-version = "0.9.0"
+version = "0.9.1"
 description = "APAMIND - Editor de Mapas Mentais Premium"
 authors = ["APAMIND"]
 edition = "2021"
