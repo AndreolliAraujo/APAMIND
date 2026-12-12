@@ -110,6 +110,17 @@ function renderEdges(map: MMap, world: PrintWorld, stroke: string): string {
   return `<svg class="apamind-print-edges" viewBox="0 0 ${world.width} ${world.height}">${paths}</svg>`;
 }
 
+function renderChecks(node: MMap["nodes"][number]): string {
+  const items = node.checklist ?? [];
+  const rows = items
+    .slice(0, 2)
+    .map((item) => `<span class="chk${item.done ? " done" : ""}">${item.done ? "☑" : "☐"} ${esc(item.text)}</span>`)
+    .join("");
+  const extra = items.length > 2 ? `<span class="chk">+${items.length - 2} itens</span>` : "";
+  const attachments = node.attachments?.length ? `<span class="chk">📎 ${node.attachments.length}</span>` : "";
+  return rows + extra + attachments;
+}
+
 function renderNodes(map: MMap, world: PrintWorld): string {
   return map.nodes
     .map((node) => {
@@ -118,9 +129,10 @@ function renderNodes(map: MMap, world: PrintWorld): string {
       const note = node.note ? `<span class="d">${esc(node.note)}</span>` : "";
       return (
         `<div class="apamind-print-node" style="left:${node.x - world.left}px;top:${node.y - world.top}px;width:${box.width}px;min-height:${box.height}px">` +
+        `<div class="row">` +
         icon +
-        `<span class="t">${esc(node.title)}</span>` +
-        note +
+        `<div class="body"><span class="t">${esc(node.title)}</span>${note}${renderChecks(node)}</div>` +
+        `</div>` +
         `</div>`
       );
     })
@@ -138,10 +150,14 @@ function printCss(colors: PrintColors, scale: number, world: PrintWorld, minimal
     .apamind-print-scaler{position:relative}
     .apamind-print-world{position:absolute;left:0;top:0;width:${world.width}px;height:${world.height}px;transform-origin:top left;transform:scale(${scale})}
     .apamind-print-world svg{position:absolute;left:0;top:0;width:100%;height:100%;overflow:visible}
-    .apamind-print-node{position:absolute;transform:translate(-50%,-50%);padding:10px 14px;border-radius:14px;background:${colors.card};border:1px solid ${colors.cardBorder};font-size:13px;font-weight:600;line-height:1.35;text-align:left;overflow-wrap:break-word;white-space:normal}
+    .apamind-print-node{position:absolute;transform:translate(-50%,-50%);display:flex;align-items:center;padding:10px 14px;border-radius:14px;background:${colors.card};border:1px solid ${colors.cardBorder};font-size:13px;font-weight:600;line-height:1.35;text-align:left;overflow-wrap:break-word;white-space:normal}
+    .apamind-print-node .row{display:flex;align-items:center;gap:10px;width:100%}
+    .apamind-print-node .body{flex:1;min-width:0}
     .apamind-print-node .t{display:block}
     .apamind-print-node .d{display:-webkit-box;margin-top:2px;font-size:11px;font-weight:400;line-height:1.35;opacity:.72;overflow:hidden;-webkit-line-clamp:2;-webkit-box-orient:vertical}
-    .apamind-print-node .ic{margin-right:6px}
+    .apamind-print-node .ic{flex:none;font-size:16px;line-height:1}
+    .apamind-print-node .chk{display:block;margin-top:3px;font-size:10px;font-weight:400;line-height:1.4;opacity:.8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .apamind-print-node .chk.done{opacity:.5;text-decoration:line-through}
     .apamind-print-empty{display:flex;align-items:center;justify-content:center;font-size:14px;opacity:.7}
     ${minimal ? minimalMarkupCss() : ""}
   `;
