@@ -206,7 +206,7 @@ espaço em disco e limpeza de órfãos. Só entra se o uso real mostrar necessid
   e miniatura de imagem; exportações passaram pelo "salvar como" do sistema, com o download do
   navegador como reserva e aviso do resultado em `Toast`.
 - **D1 (extração)**: `Inspector` e `Sidebar` viraram componentes; `App.tsx` caiu de 3.949 para
-  3.612 linhas mesmo com a funcionalidade nova dentro. `AttachmentDialogs` e `AttachmentPreview`
+  3.620 linhas mesmo com a funcionalidade nova dentro. `AttachmentDialogs` e `AttachmentPreview`
   receberam o que era exclusivo de anexo, e `src/nativeFiles.ts` concentrou o acesso ao sistema.
 - **Desvios registrados**: prévia embutida de **PDF** ficou de fora. Renderizar PDF exigiria um
   motor próprio (biblioteca nova, peso no bundle) ou liberar `frame-src` na CSP — e o WebView2 não
