@@ -116,6 +116,15 @@ describe("outline: Tab rebaixa", () => {
     const next = indentOutlineNode({ ...map, collapsedIds: [a1.id] }, a2.id)!;
     expect(next.collapsedIds).not.toContain(a1.id);
   });
+
+  it("mantem o pai quando o no tem mais de uma conexao de entrada", () => {
+    // No canvas um no pode ter dois pais; a leitura usa a primeira conexao.
+    const { map, b, a1, a2 } = sample();
+    const shared = { ...map, edges: [...map.edges, mkEdge(b.id, a2.id)] };
+    const row = outlineRows(indentOutlineNode(shared, a2.id)!).find((entry) => entry.node.id === a2.id)!;
+    expect(row.parentId).toBe(a1.id);
+    expect(row.depth).toBe(3);
+  });
 });
 
 describe("outline: Shift+Tab promove", () => {
@@ -135,6 +144,14 @@ describe("outline: Shift+Tab promove", () => {
     const { map, root, a1 } = sample();
     const next = outdentOutlineNode({ ...map, collapsedIds: [root.id] }, a1.id)!;
     expect(next.collapsedIds).not.toContain(root.id);
+  });
+
+  it("mantem o pai quando o no tem mais de uma conexao de entrada", () => {
+    const { map, root, b, a1 } = sample();
+    const shared = { ...map, edges: [...map.edges, mkEdge(b.id, a1.id)] };
+    const row = outlineRows(outdentOutlineNode(shared, a1.id)!).find((entry) => entry.node.id === a1.id)!;
+    expect(row.parentId).toBe(root.id);
+    expect(row.depth).toBe(1);
   });
 });
 

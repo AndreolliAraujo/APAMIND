@@ -8,7 +8,7 @@
 // Reordenar no outline, então, move a conexão dentro desse vetor: nada muda de
 // posição no canvas e o mapa não ganha campo novo no formato.
 
-import { mkEdge, type MMap, type MNode } from "./model";
+import { mkEdge, type MEdge, type MMap, type MNode } from "./model";
 
 export interface OutlineRow {
   node: MNode;
@@ -108,6 +108,16 @@ function withExpanded(map: MMap, nodeId: string): string[] | undefined {
 }
 
 /**
+ * Impede que a conexão que define o pai deixe de ser a primeira que aponta para
+ * o nó. Sem isso, mover essa conexão para depois de outra (um nó pode ter mais
+ * de um pai no canvas) trocaria o pai na leitura e o nó "pularia" de lugar.
+ */
+function clampBeforeOtherIncoming(edges: MEdge[], insertAt: number, targetId: string, selfId: string): number {
+  const barrier = edges.findIndex((edge) => edge.id !== selfId && edge.target === targetId);
+  return barrier >= 0 ? Math.min(insertAt, barrier) : insertAt;
+}
+
+/**
  * Move o nó entre os irmãos (`delta` -1 sobe, +1 desce). Raiz não se move: a
  * ordem das raízes é a ordem de criação dos nós, fora do alcance da leitura.
  */
@@ -153,7 +163,9 @@ export function indentOutlineNode(map: MMap, nodeId: string): MMap | null {
 
   const edges = [...map.edges];
   const [edge] = edges.splice(edgeIndex, 1);
-  edges.push({ ...edge, source: newParent });
+  const moved = { ...edge, source: newParent };
+  const insertAt = clampBeforeOtherIncoming(edges, edges.length, nodeId, moved.id);
+  edges.splice(insertAt, 0, moved);
   const collapsedIds = withExpanded(map, newParent);
   return { ...map, edges, ...(collapsedIds ? { collapsedIds } : {}) };
 }
@@ -178,7 +190,8 @@ export function outdentOutlineNode(map: MMap, nodeId: string): MMap | null {
   const [edge] = edges.splice(edgeIndex, 1);
   // Depois da remoção, o índice do pai pode recuar uma posição.
   const insertAt = edgeIndex < parentEdgeIndex ? parentEdgeIndex : parentEdgeIndex + 1;
-  edges.splice(insertAt, 0, { ...edge, source: grandParentId });
+  const moved = { ...edge, source: grandParentId };
+  edges.splice(clampBeforeOtherIncoming(edges, insertAt, nodeId, moved.id), 0, moved);
   const collapsedIds = withExpanded(map, grandParentId);
   return { ...map, edges, ...(collapsedIds ? { collapsedIds } : {}) };
 }
