@@ -25,9 +25,10 @@ Aprovado em 2026-12-12. Este documento é a referência de escopo e ordem das en
 | --- | --- | --- | --- | --- |
 | 0.9.0 | D0 + A1 | Base visual + edição por teclado e toolbar flutuante | 4 + 6 dias | Baixo |
 | 0.9.1 | A2 | Acabamento do canvas + cabeçalho/sidebar reorganizados | 6 dias | Baixo |
-| 0.9.2 | B1 + D1 | Arquivos sem digitar caminho + `Inspector` extraído | 5 dias | Médio |
-| 0.9.3 | C | Outline, foco, apresentação, PDF | 6 dias | Baixo |
-| 0.9.4 | B2 + D2 | Biblioteca de mapas + componentes finais | 8 dias | Baixo |
+| 0.9.2 | A2.1 | Correções do teste + galeria com organogramas de linha reta | 2 dias | Baixo |
+| 0.9.3 | B1 + D1 | Arquivos sem digitar caminho + `Inspector` extraído | 5 dias | Médio |
+| 0.9.4 | C | Outline, foco, apresentação, PDF | 6 dias | Baixo |
+| 0.9.5 | B2 + D2 | Biblioteca de mapas + componentes finais | 8 dias | Baixo |
 | 0.10.0 | B3 (condicional) | Anexos gerenciados (cópia + backup com arquivos) | 6 dias | Alto |
 
 Justificativa da ordem:
@@ -166,4 +167,26 @@ espaço em disco e limpeza de órfãos. Só entra se o uso real mostrar necessid
   2.395.834 bytes, SHA-256 `8DE92A2EC0E274893893CE98A41E853D211B450D2D6C541E30AB4B0B42F952B8`.
 - Branch `feat/0.9.1` publicada; PR a abrir em
   `https://github.com/AndreolliAraujo/APAMIND/pull/new/feat/0.9.1`.
-- Próxima: **0.9.2 (B1 + D1)**.
+
+## 0.9.2 — registros de execução
+
+- **2026-12-12** — tag `rollback/pre-0.9.2` criada; branch `feat/0.9.2` (empilhada na 0.9.1).
+- **Origem**: teste do usuário na 0.9.1. Feedback: conexões "se perdendo" em alguns nós, tom do filho
+  herdado corretamente, galeria funcionando mas com prévia fraca e sem modelos de linha reta.
+- **Correções**: `edgeAnchors` passa a considerar `nodeScale` (a âncora dos círculos em 0.8 parava
+  ~20% antes da borda), o cartão recebe `minHeight: nodeBox(...)` (nunca menor que a caixa prevista),
+  a estimativa de altura espelha as medidas reais do cartão, a medalha do ícone só existe quando há
+  ícone (o quadro cinza vazio saiu) e o botão de colapsar flutua na borda direita — antes ele roubava
+  32px do título e "Operações" quebrava no meio da palavra.
+- **Galeria**: agrupada por desenho de conexão ("Mapas mentais" / "Organogramas e fluxos"), com nome
+  visível em cada card, prévia fiel (mesmas posições, formas e geometria do mapa criado, incluindo
+  espinha de peixe e eixo da linha do tempo) e dois modelos novos: **EAP do projeto** e **Fluxo
+  vertical**. Hierárquico e Árvore à esquerda saíram da galeria (variações diretas de Organograma e
+  Árvore à direita); continuam válidos para mapas antigos.
+- **Arranjo na criação**: `createMap` grava `layoutPreset` para organograma, árvore, fluxo, kanban,
+  espinha de peixe e linha do tempo — antes escolher "Organograma" entregava um mapa em curvas até
+  pedir "Organizar".
+- **Verificação**: 252 testes verdes; nova checagem garante que nenhum template posiciona cartões
+  sobrepostos. Medição no navegador (CDP) confirmou distância 0 entre as 13 conexões do mapa real do
+  usuário e a borda dos cartões, incluindo os nós com `scale`.
+- Próxima: **0.9.3 (B1 + D1)**.

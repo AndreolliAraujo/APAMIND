@@ -1,5 +1,54 @@
 # Changelog
 
+## 0.9.2 — 2026-12-12
+
+Correções do acabamento entregue na 0.9.1 e modelos novos de linha reta.
+O formato do workspace não mudou; mapas existentes abrem normalmente.
+
+### Correções
+
+- **Conexão que "se perdia"**: nós com `scale` (os círculos de Ideias, Ações e
+  Objetivo) tinham a âncora calculada na caixa cheia, então a linha parava ~20%
+  antes da borda. A conta agora considera a escala do nó e recua alguns pixels
+  para dentro do cartão, o que cobre arredondamento e diferença de fonte.
+- **Cartão nunca menor que a caixa prevista**: o cartão passa a ter altura mínima
+  igual à caixa usada pela ancoragem (`nodeBox`), então um título curto não
+  encolhe o nó e deixa a conexão terminando no vazio.
+- **Estimativa de conteúdo mais fiel**: altura de título, nota (cortada em duas
+  linhas), checklist e anexos agora espelham as medidas reais do cartão, e o
+  espaço do ícone só é reservado quando existe ícone.
+- **Quadro cinza vazio** nos nós sem ícone: a medalha deixou de ser desenhada
+  quando não há ícone, e o texto ganha o espaço de volta.
+- **Palavras quebrando no meio** ("Operaçõ es"): o botão de colapsar saiu do
+  fluxo do cartão e passou a flutuar na borda direita, sem roubar largura do
+  título.
+
+### Novidades
+
+- **Galeria de modelos reorganizada** em dois grupos pelo desenho da conexão:
+  "Mapas mentais" (curvas) e "Organogramas e fluxos" (linhas retas em cotovelo).
+  Cada card mostra o nome e uma prévia fiel do mapa — mesmas posições, tons,
+  formas e geometria de conexão, inclusive a espinha da espinha de peixe e o eixo
+  da linha do tempo.
+- **Dois modelos novos**: **EAP do projeto** (estrutura analítica numerada, 3
+  níveis) e **Fluxo vertical** (processo com decisão em losango e dois desfechos).
+- **O mapa criado já nasce com o arranjo do modelo**: organograma, árvore, fluxo,
+  kanban, espinha de peixe e linha do tempo gravam o modelo de organização na
+  criação. Antes, escolher "Organograma" na galeria entregava um mapa todo em
+  curvas até pedir "Organizar".
+- Hierárquico e Árvore à esquerda saíram da galeria por serem variações diretas de
+  Organograma e Árvore à direita; continuam válidos em mapas antigos.
+
+### Interno
+
+- `nodeBox` estima altura pelo conteúdo real do cartão e expõe `nodeScale`;
+  `edgeAnchors` aplica a escala e o recuo `EDGE_OVERLAP` (8px).
+- `createMap` grava `layoutPreset` nos modelos cujo desenho depende do arranjo.
+- `TemplatePreview` desenha a prévia a partir do próprio template, com a caixa de
+  desenho união dos cartões (nada fica cortado).
+- Teste novo garante que nenhum template posiciona dois cartões sobrepostos.
+  Suíte com 252 testes.
+
 ## 0.9.1 — 2026-12-12
 
 Segunda entrega do plano 0.9 (pacote A2): refinamento visual das conexões e galeria de modelos.
