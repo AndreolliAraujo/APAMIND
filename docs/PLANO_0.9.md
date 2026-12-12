@@ -1,0 +1,143 @@
+# Plano 0.9 — evolução do ApaMind em quatro pacotes
+
+Aprovado em 2026-12-12. Este documento é a referência de escopo e ordem das entregas entre a
+0.8.0 e a 0.10.0. Ele não substitui os testes, o `CHANGELOG.md` nem `docs/CONTEXTO_DO_PROJETO.md`.
+
+## Princípios
+
+1. **Valor visível por entrega.** Cada versão é instalável, testável pelo usuário e reversível.
+2. **Risco crescente.** Mudanças de formato de dados ficam para o fim; o gosto visual é validado antes.
+3. **Pacote D em fatias.** Nada de refactor geral antes de tudo: extrair só o que a feature da vez
+   exige (padrão "strangler"). Refatorar as 3.900 linhas de `App.tsx` de uma vez foi descartado.
+4. **Corte em vez de empurrar.** Se uma entrega estourar 50% da estimativa, o escopo é cortado.
+5. **Nada de complexidade decorativa.** Recurso que não resolve dor real não entra.
+
+## Pacotes
+
+- **A — Editor.** Edição por teclado, toolbar contextual, acabamento do canvas, cara do app.
+- **B — Arquivos e biblioteca.** Anexos sem digitar caminho, biblioteca de mapas.
+- **C — Leitura e saída.** Outline, foco, apresentação, PDF.
+- **D — Técnico.** Tokens, ícones, primitivos de UI, extração de componentes, memoização.
+
+## Ordem de implementação
+
+| Versão | Pacote | Entrega | Estimativa | Risco |
+| --- | --- | --- | --- | --- |
+| 0.9.0 | D0 + A1 | Base visual + edição por teclado e toolbar flutuante | 4 + 6 dias | Baixo |
+| 0.9.1 | A2 | Acabamento do canvas + cabeçalho/sidebar reorganizados | 6 dias | Baixo |
+| 0.9.2 | B1 + D1 | Arquivos sem digitar caminho + `Inspector` extraído | 5 dias | Médio |
+| 0.9.3 | C | Outline, foco, apresentação, PDF | 6 dias | Baixo |
+| 0.9.4 | B2 + D2 | Biblioteca de mapas + componentes finais | 8 dias | Baixo |
+| 0.10.0 | B3 (condicional) | Anexos gerenciados (cópia + backup com arquivos) | 6 dias | Alto |
+
+Justificativa da ordem:
+
+1. teclado e visual mudam a percepção do app na primeira semana;
+2. D0 só faz o que A1 precisa; D1 e D2 só o que B1 e B2 exigem;
+3. uma dor por versão (edição, arquivos, leitura, biblioteca);
+4. campos novos no workspace são opcionais, então mapas antigos abrem iguais.
+
+## 0.9.0 — "Editar sem mouse" (D0 + A1)
+
+**Experiência esperada:** selecionar um nó e teclar `Tab` cria um filho já em edição; `Enter` cria
+irmão; `F2` renomeia; `Esc` cancela. Ao selecionar, aparece uma barra flutuante com seis ações
+(filho, irmão, nota, ícone, cor, excluir). `Ctrl+/` abre o painel de atalhos. Nenhuma ação essencial
+depende do botão direito.
+
+**D0 — fundação (4 dias):**
+
+- `src/ui/tokens.ts` com classes semânticas (painel, campo, botão, superfície de diálogo, texto
+  secundário), substituindo as strings repetidas de `App.tsx` e dos componentes.
+- `src/components/Icon.tsx` com conjunto próprio de ícones SVG (sem dependência nova), no lugar dos
+  emojis de interface.
+- Primitivos `Modal`, `ConfirmDialog` e `Toast` (acessíveis: `Esc`, foco preso, `aria`), substituindo
+  os 10 diálogos duplicados e os `window.alert`/`window.confirm`.
+- Extrair `NodeView` (memoizado) e `EdgeLayer`; handlers estáveis por ref para o memo funcionar.
+- Testes de componente para `Modal`, `ConfirmDialog` e `Toast`.
+
+**A1 — teclado e toolbar (6 dias):**
+
+- `Tab` filho, `Enter` irmão, `Shift+Tab` pai, `F2`/duplo clique edição in-line, `Esc` cancela.
+- Nó novo entra em edição imediata.
+- Toolbar flutuante contextual sobre o nó selecionado (6 ações + "···").
+- Painel de atalhos (`Ctrl+/`).
+- Rótulos em português ("Search" → "Buscar"; "Hierarquico" → "Hierárquico").
+
+**Aceite:** criar e editar 10 nós sem tocar no mouse e sem abrir o inspetor.
+
+**Fora de escopo:** command palette (`Ctrl+K`).
+
+## 0.9.1 — "Acabamento do canvas" (A2)
+
+- Nó com quebra de texto e auto-tamanho; fim do truncamento.
+- Conexão ancorada na borda do nó, com a mesma geometria nos exportadores.
+- Cor do ramo herdada do pai, com sobrescrita por nó.
+- Guias de alinhamento e snap suave ao arrastar.
+- Cabeçalho reorganizado; avisos (gravação, links quebrados) vão para `Toast`.
+- Sidebar: a folha de atalhos fixa sai; o cheat sheet vira o modal do `Ctrl+/`.
+- Galeria de templates com miniatura (reaproveitando `PresetPreview`) + "mapa em branco".
+- Cortável se estourar: seta/rótulo na conexão.
+
+## 0.9.2 — "Arquivos sem digitar caminho" (B1 + D1)
+
+- Plugin `dialog` do Tauri com escopo mínimo em `src-tauri/capabilities/default.json` (revisão de
+  segurança obrigatória; sem shell, sem curinga de filesystem).
+- Arrastar-e-soltar arquivos no canvas e no modal de anexo (desktop e web).
+- Pré-visualização de imagem/PDF no modal de anexos.
+- Diálogo nativo de "salvar como" para exportações.
+- D1: extrair `Inspector` e `Sidebar` do `App.tsx`; estado continua no `App`.
+- **Aceite:** anexar, abrir e visualizar um arquivo sem nunca digitar `C:\`.
+
+## 0.9.3 — "Ler e apresentar" (C)
+
+- Alternador **Mapa / Outline**; outline editável com `Tab`/`Shift+Tab` e `Ctrl+↑/↓`.
+- Modo foco (`Ctrl+.`).
+- Apresentação sequencial nó a nó (setas, `Esc`); slides ficam fora de escopo.
+- Exportar PDF via impressão do sistema ("Imprimir → Salvar como PDF"), sem biblioteca nova.
+- **Aceite:** abrir mapa, ir ao outline, voltar, apresentar e gerar PDF.
+
+## 0.9.4 — "Biblioteca" (B2 + D2)
+
+- Campos opcionais no workspace: `favorite`, `folderId` e lista de pastas; atualizar
+  `docs/contracts/workspace.schema.json` e os testes de integridade.
+- Busca global por título, nota e checklist, levando ao nó.
+- Recentes, favoritos, pastas simples, miniaturas e alternância grade/lista.
+- D2: extrair `Canvas` e barra superior; manter estado no `App`; `React.memo` onde houver ganho
+  medido. Sem reescrever o estado.
+- **Aceite:** com 20+ mapas, encontrar qualquer um em menos de 5 segundos.
+
+## 0.10.0 — condicional
+
+**Anexos gerenciados:** copiar o arquivo para um cofre dentro dos dados do app e incluí-lo no Backup
+Total. Resolve a limitação "anexo é caminho, mover quebra o vínculo", mas mexe em formato de backup,
+espaço em disco e limpeza de órfãos. Só entra se o uso real mostrar necessidade.
+
+## Cortado por baixo retorno
+
+| Item | Motivo |
+| --- | --- |
+| Colaboração em tempo real, contas, assinatura | fora do posicionamento local-first |
+| Whiteboard completo (formas, post-its, frames) | produto novo, não melhoria |
+| Exportação DOCX/PPTX | dependência pesada, uso raro; PDF cobre |
+| Histórico de versões com comparação | caro e pouco usado; já existe backup |
+| Dezenas de temas prontos | 4–6 temas bons bastam |
+| Command palette (`Ctrl+K`) | superfície nova sem dor demonstrada |
+| Virtualização de canvas e store global | só se a medição mostrar necessidade |
+| Migração total para `@tauri-apps/api` | risco no fechamento protegido, ganho nulo ao usuário |
+| Tags além de pastas | pastas + busca resolvem |
+| Boundary/grupos, ícones de conexão | enfeite caro no primeiro ciclo |
+
+## Regras de execução
+
+1. Uma branch e um PR por versão, com `npm run ci` verde.
+2. Tag de rollback antes de cada versão (`rollback/pre-0.9.x`).
+3. `CHANGELOG.md` e *version bump* em cada entrega; instalador gerado.
+4. Campos novos de dados são opcionais; `workspace.json` antigo abre e salva sem perda.
+5. Nenhuma permissão Tauri ampliada sem justificativa escrita em `docs/`.
+6. Ao fim de cada versão: o que mudou, o que testar manualmente e o que foi cortado.
+
+## Estado de execução
+
+- **2026-12-12** — tag `rollback/pre-0.9.0` criada em `b226e1c`; branch `feat/0.9.0`.
+- Antes de iniciar: correção pendente em anexos (aspas em caminho colado) foi concluída e commitada.
+- 0.9.0 em andamento.
