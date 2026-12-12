@@ -189,4 +189,8 @@ espaço em disco e limpeza de órfãos. Só entra se o uso real mostrar necessid
 - **Verificação**: 252 testes verdes; nova checagem garante que nenhum template posiciona cartões
   sobrepostos. Medição no navegador (CDP) confirmou distância 0 entre as 13 conexões do mapa real do
   usuário e a borda dos cartões, incluindo os nós com `scale`.
+- **Instalador da 0.9.2** (não assinado): `src-tauri/target/release/bundle/nsis/APAMIND_0.9.2_x64-setup.exe`,
+  2.394.292 bytes, SHA-256 `0C2FED6470F239C0A43C82B598FC27D2E6A3EC292025F427FA9AEE150FD4B295`.
+- Branch `feat/0.9.2` publicada (empilhada na `feat/0.9.1`); PR a abrir em
+  `https://github.com/AndreolliAraujo/APAMIND/pull/new/feat/0.9.2`.
 - Próxima: **0.9.3 (B1 + D1)**.
