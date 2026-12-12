@@ -205,7 +205,7 @@ espaço em disco e limpeza de órfãos. Só entra se o uso real mostrar necessid
   e miniatura de imagem; exportações passaram pelo "salvar como" do sistema, com o download do
   navegador como reserva e aviso do resultado em `Toast`.
 - **D1 (extração)**: `Inspector` e `Sidebar` viraram componentes; `App.tsx` caiu de 3.949 para
-  3.607 linhas já com a funcionalidade nova dentro. `AttachmentDialogs` e `AttachmentPreview`
+  3.612 linhas mesmo com a funcionalidade nova dentro. `AttachmentDialogs` e `AttachmentPreview`
   receberam o que era exclusivo de anexo, e `src/nativeFiles.ts` concentrou o acesso ao sistema.
 - **Desvios registrados**: prévia embutida de **PDF** ficou de fora. Renderizar PDF exigiria um
   motor próprio (biblioteca nova, peso no bundle) ou liberar `frame-src` na CSP — e o WebView2 não
@@ -217,5 +217,10 @@ espaço em disco e limpeza de órfãos. Só entra se o uso real mostrar necessid
   trava o escopo novo (diálogo sem `default`, gravação só nas quatro pastas, asset só em `img-src`).
   `cargo check` validou a configuração e as permissões; layout dos diálogos conferido por print no
   navegador.
+- **Instalador da 0.9.3** (não assinado): `src-tauri/target/release/bundle/nsis/APAMIND_0.9.3_x64-setup.exe`,
+  2.510.378 bytes, SHA-256 `1C31A72B4C40559624D5A3F1F2F1094BC1B24521C66D7482A86883A43F2E688B`.
+  Cresceu ~116 KB sobre a 0.9.2 por causa do plugin de diálogo (`rfd`) e do `protocol-asset`.
+- Branch `feat/0.9.3` publicada (empilhada na `feat/0.9.2`); PR a abrir em
+  `https://github.com/AndreolliAraujo/APAMIND/pull/new/feat/0.9.3`.
 - Próxima: **0.9.4 (C — ler e apresentar)**.
 
