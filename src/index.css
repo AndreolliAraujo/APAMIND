@@ -127,3 +127,31 @@ button {
     animation: none;
   }
 }
+
+/* Impressão / PDF (0.9.5): o app sai de cena e só a folha do mapa aparece.
+   A folha é um portal no <body>; o CSS de tela a mantém fora de vista, então o
+   editor não muda e o `window.print()` do sistema imprime o mapa. */
+.apamind-print-root {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: A4 landscape;
+    margin: 10mm;
+  }
+
+  html,
+  body {
+    margin: 0 !important;
+    background: #fff !important;
+  }
+
+  body > *:not(.apamind-print-root) {
+    display: none !important;
+  }
+
+  .apamind-print-root {
+    display: block !important;
+  }
+}

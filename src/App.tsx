@@ -102,6 +102,7 @@ import { NodeView, type NodeActions } from "./components/NodeView";
 import { NodeToolbar } from "./components/NodeToolbar";
 import { OutlineView } from "./components/OutlineView";
 import { PresentationView } from "./components/PresentationView";
+import { PrintSheet } from "./components/PrintSheet";
 import { Inspector } from "./components/Inspector";
 import { Sidebar } from "./components/Sidebar";
 import { RecoveryDialog } from "./components/RecoveryDialog";
@@ -3225,14 +3226,23 @@ export default function App() {
           </button>
           <button
             onClick={() => {
-              printMap(map, isDark);
               setShowExport(false);
+              if (map.nodes.length === 0) {
+                toastInfo("Este mapa não tem tópicos para imprimir.");
+                return;
+              }
+              printMap();
             }}
             className={`rounded-xl border px-4 py-3 text-sm ${btn}`}
+            title="Abre a impressão do sistema; escolha Salvar como PDF"
           >
-            🖨 Imprimir
+            🖨 PDF (Imprimir)
           </button>
         </div>
+        <p className={`mt-3 text-[11px] ${isDark ? "text-slate-500" : "text-slate-400"}`}>
+          No PDF, o mapa é reduzido para caber em uma página A4 deitada. Escolha "Salvar como PDF" na janela de
+          impressão do sistema.
+        </p>
       </Modal>
 
       {/* ─── IMPORT MODAL ───────────────────────────── */}
@@ -3809,6 +3819,8 @@ export default function App() {
           onClose={() => setPresenting(false)}
         />
       )}
+      {/* ─── FOLHA DE IMPRESSÃO / PDF ────────────────── */}
+      <PrintSheet map={map} isDark={isDark} />
       <ToastViewport isDark={isDark} />
 
       <CloseFailureDialog
