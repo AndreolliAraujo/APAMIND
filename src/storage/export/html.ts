@@ -1,12 +1,12 @@
 import type { MMap } from "../../core/model";
 import { edgePath } from "../../core/geometry";
 import { edgeAnchors, nodeBox } from "../../core/nodeMetrics";
-import { download, esc, safeName } from "./files";
+import { saveFile, esc, safeName } from "./files";
 import { minimalDocument } from "./minimalMarkup";
 
 // ── Export HTML interativo ────────────────────────────────────────
 export function exportHTML(map: MMap, themeDark = true) {
-  if (!map.nodes.length) return;
+  if (!map.nodes.length) return Promise.resolve(null);
   const bg = themeDark ? "#080a12" : "#f5f2ec";
   const text = themeDark ? "#e2e8f0" : "#1e293b";
   const stroke = themeDark ? "rgba(165,180,252,0.5)" : "rgba(79,70,229,0.4)";
@@ -22,8 +22,7 @@ export function exportHTML(map: MMap, themeDark = true) {
 
   if (map.template === "Minimalista") {
     const html = minimalDocument(map, { minX, minY, width: w, height: h });
-    download(new Blob([html], { type: "text/html" }), `${safeName(map.title)}.html`);
-    return;
+    return saveFile(new Blob([html], { type: "text/html" }), `${safeName(map.title)}.html`, HTML_FILTERS);
   }
 
   let html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>${esc(map.title)}</title><style>
@@ -51,5 +50,7 @@ export function exportHTML(map: MMap, themeDark = true) {
 
   html += `</div></body></html>`;
   const blob = new Blob([html], { type: "text/html" });
-  download(blob, `${safeName(map.title)}.html`);
+  return saveFile(blob, `${safeName(map.title)}.html`, HTML_FILTERS);
 }
+
+const HTML_FILTERS = [{ name: "Página HTML", extensions: ["html"] }];

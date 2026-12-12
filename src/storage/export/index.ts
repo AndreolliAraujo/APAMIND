@@ -5,3 +5,4 @@ export { exportPNG } from "./png";
 export { exportHTML } from "./html";
 export { printMap } from "./print";
 export { exportRecoveryCopies } from "./recovery";
+export { saveFile, download, type SaveOutcome } from "./files";

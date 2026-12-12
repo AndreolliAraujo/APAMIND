@@ -1,6 +1,6 @@
 {
   "productName": "APAMIND",
-  "version": "0.9.2",
+  "version": "0.9.3",
   "identifier": "com.apamind.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -22,7 +22,11 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost"
+      "csp": "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'; img-src 'self' data: blob: https: asset: http://asset.localhost; media-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost",
+      "assetProtocol": {
+        "enable": true,
+        "scope": ["$DOCUMENT/**", "$DOWNLOAD/**", "$DESKTOP/**", "$PICTURE/**"]
+      }
     }
   },
   "bundle": {

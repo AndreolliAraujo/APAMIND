@@ -8,7 +8,9 @@ import {
   minimalEdgePath,
   minimalTextBlock,
 } from "../../core/minimal";
-import { download, esc, safeName } from "./files";
+import { saveFile, esc, safeName } from "./files";
+
+const SVG_FILTERS = [{ name: "Imagem SVG", extensions: ["svg"] }];
 
 // ── Export SVG ────────────────────────────────────────────────────
 function exportMinimalSVG(map: MMap) {
@@ -47,14 +49,13 @@ function exportMinimalSVG(map: MMap) {
   });
 
   svg += `</svg>`;
-  download(new Blob([svg], { type: "image/svg+xml" }), `${safeName(map.title)}.svg`);
+  return saveFile(new Blob([svg], { type: "image/svg+xml" }), `${safeName(map.title)}.svg`, SVG_FILTERS);
 }
 
 export function exportSVG(map: MMap, themeDark = true) {
-  if (!map.nodes.length) return;
+  if (!map.nodes.length) return Promise.resolve(null);
   if (map.template === "Minimalista") {
-    exportMinimalSVG(map);
-    return;
+    return exportMinimalSVG(map);
   }
   const pad = 80;
   const xs = map.nodes.map((n) => n.x);
@@ -89,5 +90,5 @@ export function exportSVG(map: MMap, themeDark = true) {
 
   svg += `</svg>`;
   const blob = new Blob([svg], { type: "image/svg+xml" });
-  download(blob, `${safeName(map.title)}.svg`);
+  return saveFile(blob, `${safeName(map.title)}.svg`, SVG_FILTERS);
 }

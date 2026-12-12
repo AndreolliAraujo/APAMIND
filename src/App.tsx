@@ -23,8 +23,8 @@ import {
 } from "./core/model";
 import { collectBrokenMapLinks, countMapReferences, normalizeReferenceKey } from "./core/references";
 import { edgePath } from "./core/geometry";
-import { edgeAnchors } from "./core/nodeMetrics";
-import { TONES, TONE_HEX, SHAPES, iconBg } from "./ui/theme";
+import { edgeAnchors, nodeBox } from "./core/nodeMetrics";
+import { TONES, TONE_HEX, iconBg } from "./ui/theme";
 import { createMap } from "./core/templates";
 import { PRESETS, presetById, presetDecoration, presetEdgePath, timelineAxisY } from "./core/presets";
 import { PresetPreview } from "./components/PresetPreview";
@@ -56,6 +56,15 @@ import { createCloseGuard, type CloseFailureStage, type CloseGuard } from "./clo
 import { createCloseProtectionController, isWebDevelopmentMode, type CloseProtectionStatus } from "./closeProtection";
 import { normalizeAttachmentInput, normalizeSchemeLessWebAddress } from "./attachmentSecurity";
 import { openAttachment } from "./attachmentActions";
+import { baseName, droppedFilePath, inferAttachType } from "./attachmentPaths";
+import {
+  defaultPickFolder,
+  isDesktopApp,
+  isPathReachable,
+  listenFileDrop,
+  pickFilePath,
+  type DropEvent,
+} from "./nativeFiles";
 import {
   addNodeToMap,
   applyEdgeRoutingToAllEdges,
@@ -86,12 +95,15 @@ import {
   minimalHiddenCount,
   minimalTipId,
 } from "./core/minimal";
-import { CloseFailureDialog, ColorInput, CtxBtn, EmojiPicker } from "./components/AppControls";
+import { CloseFailureDialog, ColorInput, CtxBtn } from "./components/AppControls";
+import { AttachmentInsertDialog, NodeAttachmentsDialog } from "./components/AttachmentDialogs";
 import { NodeView, type NodeActions } from "./components/NodeView";
 import { NodeToolbar } from "./components/NodeToolbar";
+import { Inspector } from "./components/Inspector";
+import { Sidebar } from "./components/Sidebar";
 import { RecoveryDialog } from "./components/RecoveryDialog";
 import { Modal, ConfirmDialog } from "./components/Modal";
-import { ToastViewport, toastError, toastInfo } from "./components/Toast";
+import { ToastViewport, toastError, toastInfo, toastSuccess } from "./components/Toast";
 import { Icon } from "./components/Icon";
 import { buttonClass, fieldClass, panelClass } from "./ui/tokens";
 import { TEMPLATE_GROUPS, TEMPLATE_LABELS, templateLabel } from "./ui/labels";
@@ -599,7 +611,7 @@ export default function App() {
   }
 
   function exportRecovery() {
-    if (conflict) exportRecoveryCopies(conflict);
+    if (conflict) void reportExport("Cópias de recuperação", exportRecoveryCopies(conflict));
   }
 
   function closeWithoutChanges() {
@@ -910,7 +922,10 @@ export default function App() {
 
   // ── Attachments ──────────────────────────────────────
   function addAttachment(nodeId: string, type: Attachment["type"]) {
-    // Abre modal de inserção
+    // Abre modal de inserção com os campos limpos (evita herdar o arquivo anterior).
+    setAttachPath("");
+    setAttachName("");
+    setAttachOutsideScope(false);
     setAttachModal({ nodeId, type });
   }
 
@@ -970,6 +985,157 @@ export default function App() {
   const [attachModal, setAttachModal] = useState<{ nodeId: string; type: Attachment["type"] } | null>(null);
   const [attachPath, setAttachPath] = useState("");
   const [attachName, setAttachName] = useState("");
+  // Aviso antecipado: o arquivo escolhido está fora das pastas que o app abre.
+  const [attachOutsideScope, setAttachOutsideScope] = useState(false);
+
+  // ── Anexos: caminho, arrastar-e-soltar e "salvar como" ──
+  const desktopApp = isDesktopApp();
+  const scopeCheckRef = useRef(0);
+
+  /** Preenche caminho/nome a partir de um arquivo escolhido ou solto na janela. */
+  function applyPickedPath(picked: string) {
+    const value = picked.trim();
+    if (!value) return;
+    setAttachPath(value);
+    setAttachName((current) => current || baseName(value));
+    const inferred = inferAttachType(value);
+    // Endereço web mantém o tipo escolhido: abrir URL e abrir arquivo são
+    // caminhos diferentes no `openAttachment`.
+    if (inferred && !/^(https?|mailto):/i.test(value)) {
+      setAttachModal((current) => (current ? { ...current, type: inferred } : current));
+    }
+    const isLocal = /^(?:[a-z]:[\\/]|\\\\|\/\/|file:)/i.test(value);
+    if (!isLocal) {
+      setAttachOutsideScope(false);
+      return;
+    }
+    const token = ++scopeCheckRef.current;
+    void isPathReachable(value)
+      .then((reachable) => {
+        if (scopeCheckRef.current === token) setAttachOutsideScope(!reachable);
+      })
+      .catch(() => undefined);
+  }
+
+  /** Abre o seletor do sistema (desktop) e preenche o anexo. */
+  async function pickAttachFile() {
+    if (!attachModal) return;
+    const category = ATTACH_TYPES.find((item) => item.type === attachModal.type);
+    const filters =
+      attachModal.type === "url" || attachModal.type === "map" || !category?.accept
+        ? []
+        : [
+            {
+              name: category.label,
+              extensions: category.accept.split(",").map((ext) => ext.trim().replace(/^\./, "")),
+            },
+          ];
+    const start = await defaultPickFolder();
+    const picked = await pickFilePath(filters, start);
+    if (picked) applyPickedPath(picked);
+  }
+
+  /** Arquivos soltos dentro da janela (desktop entrega o caminho; web não). */
+  function handleAttachFiles(files: FileList) {
+    const list = Array.from(files);
+    const located = list.map((file) => ({ file, path: droppedFilePath(file) })).find((item) => item.path);
+    if (!located?.path) {
+      toastInfo("O navegador não informa o caminho do arquivo. Use o app desktop ou cole o caminho no campo.");
+      return;
+    }
+    // Com o diálogo de anexo aberto, o arquivo preenche os campos dele.
+    if (attachModal) {
+      applyPickedPath(located.path);
+      return;
+    }
+    // Solto no canvas sem caminho utilizável: anexa ao cartão selecionado.
+    const target = sel.size === 1 ? (nodeMap.get([...sel][0]) ?? null) : null;
+    if (!target) {
+      toastInfo("Selecione um cartão para anexar o arquivo arrastado.");
+      return;
+    }
+    attachPathsToNode(target.id, [located.path]);
+  }
+
+  /** Anexa os caminhos a um nó (usado pelo soltar no canvas). */
+  function attachPathsToNode(nodeId: string, paths: string[]) {
+    const node = nodeMap.get(nodeId);
+    if (!node) return;
+    const existing = node.attachments ?? [];
+    const known = new Set(existing.map((item) => normalizeReferenceKey(item.path)));
+    const added: Attachment[] = [];
+    let skipped = 0;
+    for (const raw of paths) {
+      const path = normalizeAttachmentInput(raw);
+      if (!path) continue;
+      const key = normalizeReferenceKey(path);
+      if (known.has(key)) {
+        skipped += 1;
+        continue;
+      }
+      known.add(key);
+      added.push({
+        id: uid("att"),
+        type: inferAttachType(path) ?? "doc",
+        name: baseName(path) || "Arquivo",
+        path,
+      });
+    }
+    if (added.length === 0) {
+      toastInfo(skipped ? "Esses arquivos já estão anexados a este nó." : "Nenhum arquivo para anexar.");
+      return;
+    }
+    pushUndo();
+    updateNodeFn(nodeId, { attachments: [...existing, ...added] });
+    const label = added.length === 1 ? "1 anexo adicionado" : `${added.length} anexos adicionados`;
+    toastSuccess(`${label} a "${node.title}".`);
+  }
+
+  /** Cartão sob um ponto da tela (para o soltar no canvas). */
+  function nodeAtPoint(screenX: number, screenY: number) {
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!rect) return null;
+    if (screenX < rect.left || screenX > rect.right || screenY < rect.top || screenY > rect.bottom) return null;
+    const world = screenToWorld(screenX, screenY);
+    return (
+      map.nodes.find((node) => {
+        const box = nodeBox(node);
+        return Math.abs(world.x - node.x) <= box.width / 2 && Math.abs(world.y - node.y) <= box.height / 2;
+      }) ?? null
+    );
+  }
+
+  function handleFileDrop(event: DropEvent) {
+    if (event.type !== "drop" || event.paths.length === 0) return;
+    // Com o diálogo de anexo aberto, o arquivo vai para ele.
+    if (attachModal) {
+      applyPickedPath(event.paths[0]);
+      return;
+    }
+    const target =
+      (event.point ? nodeAtPoint(event.point.x, event.point.y) : null) ??
+      (sel.size === 1 ? (nodeMap.get([...sel][0]) ?? null) : null);
+    if (!target) {
+      toastInfo("Solte o arquivo sobre um cartão para anexar a ele.");
+      return;
+    }
+    attachPathsToNode(target.id, event.paths);
+  }
+  const fileDropRef = useRef<(event: DropEvent) => void>(() => {});
+  fileDropRef.current = handleFileDrop;
+
+  useEffect(() => {
+    let dispose: (() => void) | null = null;
+    let cancelled = false;
+    void listenFileDrop((event) => fileDropRef.current(event)).then((unlisten) => {
+      if (cancelled) unlisten?.();
+      else dispose = unlisten;
+    });
+    return () => {
+      cancelled = true;
+      dispose?.();
+    };
+  }, []);
 
   // ── Canvas helpers ───────────────────────────────────
   function screenToWorld(sx: number, sy: number) {
@@ -1002,6 +1168,31 @@ export default function App() {
   }
 
   // ── Import / Export UI ───────────────────────────────
+  /**
+   * Conta o que aconteceu na exportação. O "salvar como" nativo devolve um
+   * resultado em vez de baixar silenciosamente, então a interface precisa dizer
+   * onde o arquivo foi parar (ou que o usuário cancelou).
+   */
+  function reportExport(label: string, result: Promise<unknown> | unknown) {
+    Promise.resolve(result)
+      .then((outcome) => {
+        if (!outcome || typeof outcome !== "object") return; // nada a exportar
+        const { kind, path, error } = outcome as { kind?: string; path?: string; error?: string };
+        if (kind === "path") toastSuccess(`${label}: salvo em ${path}`);
+        else if (kind === "browser") toastInfo(`${label}: arquivo enviado para os downloads do navegador.`);
+        else if (kind === "failed")
+          toastError(
+            `${label}: não foi possível gravar no local escolhido (${error}). O arquivo foi baixado pelo navegador.`,
+          );
+        // "cancelled": o usuário fechou o diálogo de propósito; nada a avisar.
+      })
+      .catch((error) => toastError(`${label}: falhou (${String(error)})`));
+  }
+
+  function runExport(label: string, action: () => Promise<unknown>) {
+    setShowExport(false);
+    void reportExport(label, action());
+  }
   async function handleImport(file: File) {
     const fail = (message: string) => toastError(`Falha ao importar "${file.name}":\n\n${message}`);
     const succeed = (map: MMap) => {
@@ -1794,73 +1985,15 @@ export default function App() {
       <div className="relative flex min-h-screen">
         {/* ─── SIDEBAR ──────────────────────────────── */}
         {sidebarOpen && (
-          <aside className={`hidden lg:flex w-72 shrink-0 flex-col border-r ${panel}`}>
-            {/* Logo */}
-            <div className="flex items-center gap-3 px-5 pt-5 pb-4">
-              <div className="h-10 w-10 rounded-2xl bg-gradient-to-br from-indigo-400 to-violet-600 shadow-lg shadow-indigo-500/25 flex items-center justify-center text-lg font-bold text-white">
-                A
-              </div>
-              <div>
-                <p className="text-sm font-bold tracking-widest text-indigo-300">APAMIND</p>
-                <p className="text-xs text-slate-500">Editor de mapas mentais</p>
-              </div>
-            </div>
-
-            <div className={`mx-5 h-px ${isDark ? "bg-white/6" : "bg-black/6"}`} />
-
-            {/* Novo mapa */}
-            <div className="px-4 mt-4">
-              <button
-                onClick={openCreateModal}
-                className="w-full rounded-2xl bg-gradient-to-r from-indigo-500 to-violet-500 px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-indigo-500/20 hover:opacity-90 transition"
-              >
-                + Novo mapa
-              </button>
-            </div>
-
-            {/* Meus mapas */}
-            <div className="px-4 mt-5 flex-1 min-h-0">
-              <p
-                className={`text-[11px] font-semibold uppercase tracking-widest mb-2 ${isDark ? "text-slate-500" : "text-slate-400"}`}
-              >
-                Meus mapas ({ws.maps.length})
-              </p>
-              <div className="space-y-0.5 max-h-44 overflow-y-auto pr-1 custom-scroll">
-                {ws.maps.map((m) => (
-                  <div
-                    key={m.id}
-                    className={`group flex items-center rounded-xl px-3 py-2 text-sm cursor-pointer transition ${m.id === map.id ? "bg-indigo-500/90 text-white shadow" : isDark ? "text-slate-300 hover:bg-white/5" : "text-slate-600 hover:bg-black/5"}`}
-                  >
-                    <button onClick={() => switchMap(m.id)} className="flex-1 text-left truncate text-[13px]">
-                      {m.title}
-                    </button>
-                    <button
-                      onClick={(ev) => {
-                        ev.stopPropagation();
-                        void deleteMap(m.id);
-                      }}
-                      className="opacity-0 group-hover:opacity-50 hover:!opacity-100 ml-1 text-xs px-1"
-                    >
-                      ✕
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className={`mx-5 mt-4 h-px ${isDark ? "bg-white/6" : "bg-black/6"}`} />
-
-            {/* Atalhos */}
-            <div className="px-4 mt-4 pb-5">
-              <button
-                onClick={() => setShortcutsOpen(true)}
-                className={`flex w-full items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium transition ${btn}`}
-              >
-                <Icon name="keyboard" size={14} />
-                Atalhos (Ctrl+/)
-              </button>
-            </div>
-          </aside>
+          <Sidebar
+            isDark={isDark}
+            maps={ws.maps}
+            activeMapId={map.id}
+            onSelect={switchMap}
+            onDelete={(mapId) => void deleteMap(mapId)}
+            onNewMap={openCreateModal}
+            onShortcuts={() => setShortcutsOpen(true)}
+          />
         )}
 
         {/* ─── MAIN AREA ────────────────────────────── */}
@@ -2189,6 +2322,18 @@ export default function App() {
             onMouseDown={onCanvasDown}
             onDoubleClick={onCanvasDblClick}
             onContextMenu={onCanvasCtx}
+            onDragOver={(event) => {
+              // Sem `preventDefault` o navegador abre o arquivo solto e a sessão
+              // sai do app. No desktop quem entrega o arquivo é o evento nativo
+              // do Tauri; aqui se evita a navegação e se explica a limitação.
+              if (event.dataTransfer?.types?.includes("Files")) event.preventDefault();
+            }}
+            onDrop={(event) => {
+              const files = event.dataTransfer?.files;
+              if (!files?.length) return;
+              event.preventDefault();
+              handleAttachFiles(files);
+            }}
           >
             <div
               className={`absolute inset-0 pointer-events-none ${minimal || !isDark ? "canvas-grid-light" : "canvas-grid-dark"}`}
@@ -2477,342 +2622,25 @@ export default function App() {
           </div>
         </section>
 
-        {/* ─── INSPECTOR ────────────────────────────── */}
+        {/* ─── INSPECTOR ───────────────────────────── */}
         {selected && inspectorOpen && (
-          <aside
-            className={`hidden xl:flex w-80 shrink-0 flex-col border-l p-5 gap-4 overflow-y-auto custom-scroll ${panel}`}
-          >
-            <p className="text-xs uppercase tracking-[.2em] text-slate-500">Inspetor</p>
-
-            <div>
-              <label className="text-xs text-slate-500 block mb-1">Título</label>
-              <input
-                value={selected.title ?? ""}
-                onFocus={pushUndo}
-                onChange={(ev) => updateNodeFn(selected.id, { title: ev.target.value })}
-                className={`w-full rounded-xl border px-3 py-2 text-sm outline-none ${inp}`}
-              />
-            </div>
-            <div>
-              <label className="text-xs text-slate-500 block mb-1">Nota curta</label>
-              <input
-                value={selected.note ?? ""}
-                onFocus={pushUndo}
-                onChange={(ev) => updateNodeFn(selected.id, { note: ev.target.value })}
-                className={`w-full rounded-xl border px-3 py-2 text-sm outline-none ${inp}`}
-              />
-            </div>
-            <div>
-              <label className="text-xs text-slate-500 block mb-1">Ícone (emoji)</label>
-              <input
-                value={selected.icon || ""}
-                onFocus={pushUndo}
-                onChange={(ev) => updateNodeFn(selected.id, { icon: ev.target.value.slice(0, 2) })}
-                placeholder="💡"
-                className={`w-full rounded-xl border px-3 py-2 text-sm outline-none ${inp}`}
-              />
-              <EmojiPicker
-                value={selected.icon || ""}
-                onPick={(icon) => updateNodeFn(selected.id, { icon })}
-                isDark={isDark}
-              />
-            </div>
-
-            <div>
-              <button
-                onClick={() => {
-                  setNotesEditMode(!selected.markdown);
-                  setShowNotesModal(true);
-                }}
-                className={`w-full rounded-xl border px-3 py-2.5 text-sm font-medium transition flex items-center justify-center gap-2 ${btn}`}
-              >
-                <span>📝</span> {selected.markdown ? "Ver Notas" : "Adicionar Nota"}
-              </button>
-              {selected.markdown && (
-                <div
-                  className={`mt-2 p-2 rounded-lg border max-h-24 overflow-y-auto custom-scroll ${isDark ? "border-white/5 bg-white/[.03]" : "border-black/5 bg-slate-50"}`}
-                >
-                  {renderMarkdown(selected.markdown, openNoteLink)}
-                </div>
-              )}
-            </div>
-
-            <div>
-              <label className="text-xs text-slate-500 block mb-1">Checklist</label>
-              <div className="space-y-1">
-                {(selected.checklist || []).map((c, i) => (
-                  <div key={i} className="flex items-center gap-2">
-                    <button
-                      onClick={() => {
-                        pushUndo();
-                        const list = [...(selected.checklist || [])];
-                        list[i] = { ...list[i], done: !list[i].done };
-                        updateNodeFn(selected.id, { checklist: list });
-                      }}
-                      className="text-sm"
-                    >
-                      {c.done ? "☑" : "☐"}
-                    </button>
-                    <input
-                      value={c.text}
-                      onChange={(ev) => {
-                        pushUndo();
-                        const list = [...(selected.checklist || [])];
-                        list[i] = { ...list[i], text: ev.target.value };
-                        updateNodeFn(selected.id, { checklist: list });
-                      }}
-                      className={`flex-1 rounded-lg border px-2 py-1 text-xs outline-none ${inp}`}
-                    />
-                    <button
-                      onClick={() => {
-                        pushUndo();
-                        const list = (selected.checklist || []).filter((_, idx) => idx !== i);
-                        updateNodeFn(selected.id, { checklist: list });
-                      }}
-                      className="text-xs text-rose-400"
-                    >
-                      ✕
-                    </button>
-                  </div>
-                ))}
-                <button
-                  onClick={() => {
-                    pushUndo();
-                    updateNodeFn(selected.id, {
-                      checklist: [...(selected.checklist || []), { text: "Novo item", done: false }],
-                    });
-                  }}
-                  className={`text-xs w-full rounded-lg border px-2 py-1 ${btn}`}
-                >
-                  + Adicionar item
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <label className="text-xs text-slate-500">📎 Links e Anexos</label>
-                <button
-                  onClick={() => addAttachment(selected.id, "url")}
-                  className={`rounded-lg border px-2 py-1 text-[10px] ${btn}`}
-                >
-                  + Inserir
-                </button>
-              </div>
-              <div className="space-y-1.5">
-                {ATTACH_TYPES.map((cat) => {
-                  const items = (selected.attachments || []).filter((a) => a.type === cat.type);
-                  if (items.length === 0) return null;
-                  return (
-                    <div key={cat.type}>
-                      <p className="text-[10px] uppercase tracking-[.15em] text-slate-500 mb-1">
-                        {cat.icon} {cat.label} ({items.length})
-                      </p>
-                      <div className="space-y-1">
-                        {items.map((a) => (
-                          <div
-                            key={a.id}
-                            className={`flex items-center justify-between rounded-lg border px-2 py-1.5 text-xs ${isDark ? "border-white/8 bg-white/[.03]" : "border-black/5 bg-slate-50"}`}
-                          >
-                            <span className="truncate flex-1 font-mono" title={a.path}>
-                              {a.name}
-                            </span>
-                            <div className="flex gap-1 ml-2">
-                              <button
-                                onClick={() => openAttach(a)}
-                                className="text-indigo-400 hover:text-indigo-300"
-                                title="Abrir"
-                              >
-                                ▶
-                              </button>
-                              <button
-                                onClick={() => removeAttachment(selected.id, a.id)}
-                                className="text-rose-400 hover:text-rose-300"
-                                title="Remover"
-                              >
-                                ✕
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  );
-                })}
-                {(selected.attachments || []).length === 0 && (
-                  <p className="text-xs text-slate-500 italic">Sem anexos. Use Ctrl+L ou botão direito no nó.</p>
-                )}
-              </div>
-            </div>
-
-            <div>
-              <label className="text-xs text-slate-500 block mb-2">Cor da borda</label>
-              <div className="flex items-center gap-2">
-                <input
-                  type="color"
-                  value={selected.borderColor || "#6366f1"}
-                  onChange={(ev) => {
-                    pushUndo();
-                    updateNodeFn(selected.id, { borderColor: ev.target.value });
-                  }}
-                  className="h-8 w-12 cursor-pointer rounded-lg border-0 bg-transparent p-0"
-                />
-                <div className="flex gap-1 flex-wrap flex-1">
-                  {[
-                    "#6366f1",
-                    "#22d3ee",
-                    "#34d399",
-                    "#f472b6",
-                    "#fb923c",
-                    "#f87171",
-                    "#a78bfa",
-                    "#facc15",
-                    "#94a3b8",
-                  ].map((c) => (
-                    <button
-                      key={c}
-                      onClick={() => {
-                        pushUndo();
-                        updateNodeFn(selected.id, { borderColor: c });
-                      }}
-                      className={`w-6 h-6 rounded-lg transition-transform hover:scale-110 ${selected.borderColor === c ? "ring-2 ring-white ring-offset-1 ring-offset-slate-900 scale-110" : ""}`}
-                      style={{ backgroundColor: c }}
-                    />
-                  ))}
-                  <button
-                    onClick={() => {
-                      pushUndo();
-                      updateNodeFn(selected.id, { borderColor: undefined });
-                    }}
-                    className={`w-6 h-6 rounded-lg border text-[9px] flex items-center justify-center transition ${isDark ? "border-white/20 text-slate-400 hover:bg-white/10" : "border-black/20 text-slate-500 hover:bg-slate-100"} ${!selected.borderColor ? "ring-2 ring-white/40" : ""}`}
-                    title="Padrão"
-                  >
-                    ↺
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <div>
-              <div className="grid grid-cols-3 gap-1.5">
-                {SHAPES.map((s) => (
-                  <button
-                    key={s.id}
-                    onClick={() => {
-                      pushUndo();
-                      updateNodeFn(selected.id, { shape: s.id });
-                    }}
-                    className={`rounded-lg border px-2 py-1.5 text-xs transition ${selected.shape === s.id ? "border-indigo-400 bg-indigo-500/15 text-indigo-200" : btn}`}
-                  >
-                    {s.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <div className="flex items-center justify-between mb-3">
-                <label className="text-xs text-slate-500">Tamanho do nó</label>
-                <div className="flex items-center gap-1">
-                  <button
-                    onClick={() => {
-                      pushUndo();
-                      updateNodeFn(selected.id, { scale: Math.max(0.4, +((selected.scale ?? 1) - 0.1).toFixed(1)) });
-                    }}
-                    className={`rounded-lg border w-6 h-6 text-xs flex items-center justify-center ${btn}`}
-                  >
-                    −
-                  </button>
-                  <span className="text-xs w-9 text-center tabular-nums">
-                    {Math.round((selected.scale ?? 1) * 100)}%
-                  </span>
-                  <button
-                    onClick={() => {
-                      pushUndo();
-                      updateNodeFn(selected.id, { scale: Math.min(2.5, +((selected.scale ?? 1) + 0.1).toFixed(1)) });
-                    }}
-                    className={`rounded-lg border w-6 h-6 text-xs flex items-center justify-center ${btn}`}
-                  >
-                    +
-                  </button>
-                  <button
-                    onClick={() => {
-                      pushUndo();
-                      updateNodeFn(selected.id, { scale: 1 });
-                    }}
-                    title="Resetar tamanho"
-                    className={`rounded-lg border px-1.5 h-6 text-[10px] ${btn}`}
-                  >
-                    ↺
-                  </button>
-                </div>
-              </div>
-
-              <label className="text-xs text-slate-500 block mb-2">Cor do ícone</label>
-              <div className="grid grid-cols-6 gap-1">
-                {TONE_HEX.map((hex, i) => {
-                  const isTransparent = hex === "transparent";
-                  const isSelected = selected.tone === i;
-                  return (
-                    <button
-                      key={i}
-                      title={isTransparent ? "Transparente" : hex}
-                      onClick={() => {
-                        pushUndo();
-                        updateNodeFn(selected.id, { tone: i });
-                      }}
-                      className={`relative w-full aspect-square rounded-xl transition-transform ${isSelected ? "ring-2 ring-indigo-400 ring-offset-2 scale-105" : "hover:scale-105"} ${isDark ? "ring-offset-slate-900" : "ring-offset-white"}`}
-                      style={isTransparent ? {} : { backgroundColor: hex }}
-                    >
-                      {isTransparent && (
-                        <span
-                          className={`absolute inset-0 rounded-xl overflow-hidden flex items-center justify-center border-2 ${isDark ? "border-white/20 bg-white/5" : "border-black/15 bg-black/4"}`}
-                        >
-                          <svg width="100%" height="100%" className="absolute inset-0 opacity-30">
-                            <line
-                              x1="0"
-                              y1="100%"
-                              x2="100%"
-                              y2="0"
-                              stroke={isDark ? "#fff" : "#000"}
-                              strokeWidth="1.5"
-                            />
-                          </svg>
-                          <span className="text-base relative z-10">🚫</span>
-                        </span>
-                      )}
-                      {isSelected && !isTransparent && (
-                        <span className="absolute inset-0 flex items-center justify-center text-white text-xs font-bold drop-shadow">
-                          ✓
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-              <p className={`text-[11px] mt-1.5 ${isDark ? "text-slate-600" : "text-slate-400"}`}>
-                Transparente destaca o emoji sem fundo colorido
-              </p>
-            </div>
-
-            <div className="mt-auto space-y-2 pt-4">
-              <button
-                onClick={() => addChildNode(selected.id)}
-                className="w-full rounded-xl bg-indigo-500 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-600 transition"
-              >
-                + Adicionar nó filho
-              </button>
-              <button onClick={duplicateSel} className={`w-full rounded-xl border px-3 py-2 text-sm ${btn}`}>
-                Duplicar nó
-              </button>
-              <button
-                onClick={() => deleteNodes(sel)}
-                className="w-full rounded-xl border border-rose-500/30 px-3 py-2 text-sm text-rose-400 hover:bg-rose-500/10 transition"
-              >
-                Excluir nó
-              </button>
-            </div>
-          </aside>
+          <Inspector
+            node={selected}
+            isDark={isDark}
+            notePreview={selected.markdown ? renderMarkdown(selected.markdown, openNoteLink) : null}
+            onUndo={pushUndo}
+            onPatch={(patch) => updateNodeFn(selected.id, patch)}
+            onOpenNotes={() => {
+              setNotesEditMode(!selected.markdown);
+              setShowNotesModal(true);
+            }}
+            onAddAttachment={(type) => addAttachment(selected.id, type)}
+            onOpenAttachment={(attachment) => void openAttach(attachment)}
+            onRemoveAttachment={(attachmentId) => removeAttachment(selected.id, attachmentId)}
+            onAddChild={() => addChildNode(selected.id)}
+            onDuplicate={duplicateSel}
+            onDelete={() => deleteNodes(sel)}
+          />
         )}
       </div>
 
@@ -3156,55 +2984,37 @@ export default function App() {
       >
         <div className="grid grid-cols-2 gap-2">
           <button
-            onClick={() => {
-              exportJSON(map);
-              setShowExport(false);
-            }}
+            onClick={() => runExport("Mapa (JSON)", () => exportJSON(map))}
             className={`rounded-xl border px-4 py-3 text-sm ${btn}`}
           >
             📄 Mapa (JSON)
           </button>
           <button
-            onClick={() => {
-              exportWorkspaceBackup(ws.maps);
-              setShowExport(false);
-            }}
+            onClick={() => runExport("Backup total", () => exportWorkspaceBackup(ws.maps))}
             className={`rounded-xl border border-indigo-500/30 bg-indigo-500/10 text-indigo-300 px-4 py-3 text-sm hover:bg-indigo-500/20`}
           >
             💾 Backup Total (Todos os Mapas)
           </button>
           <button
-            onClick={() => {
-              exportMarkdown(map);
-              setShowExport(false);
-            }}
+            onClick={() => runExport("Markdown", () => exportMarkdown(map))}
             className={`rounded-xl border px-4 py-3 text-sm ${btn}`}
           >
             📝 Markdown
           </button>
           <button
-            onClick={() => {
-              exportSVG(map, isDark);
-              setShowExport(false);
-            }}
+            onClick={() => runExport("SVG", () => exportSVG(map, isDark))}
             className={`rounded-xl border px-4 py-3 text-sm ${btn}`}
           >
             🎨 SVG
           </button>
           <button
-            onClick={() => {
-              exportPNG(map, isDark);
-              setShowExport(false);
-            }}
+            onClick={() => runExport("PNG", () => exportPNG(map, isDark))}
             className={`rounded-xl border px-4 py-3 text-sm ${btn}`}
           >
             🖼 PNG
           </button>
           <button
-            onClick={() => {
-              exportHTML(map, isDark);
-              setShowExport(false);
-            }}
+            onClick={() => runExport("HTML", () => exportHTML(map, isDark))}
             className={`rounded-xl border px-4 py-3 text-sm ${btn}`}
           >
             🌐 HTML
@@ -3254,189 +3064,42 @@ export default function App() {
       </Modal>
 
       {/* ─── Modal de Inserção de Anexo ─────────────── */}
-      {attachModal &&
-        (() => {
-          const att = ATTACH_TYPES.find((a) => a.type === attachModal.type)!;
-          const isMapType = attachModal.type === "map";
-          const otherMaps = ws.maps.filter((m) => m.id !== map.id);
-          return (
-            <Modal
-              open
-              onClose={() => setAttachModal(null)}
-              title={`Inserir ${att.label}`}
-              description={
-                isMapType
-                  ? "Selecione um mapa do workspace para vincular"
-                  : att.type === "url"
-                    ? "Cole o endereço web ou caminho local (file:// ou C:\\)"
-                    : "Cole o caminho local ou URL do arquivo"
-              }
-              isDark={isDark}
-              size="lg"
-              headerIcon={<span className="emoji text-lg">{att.icon}</span>}
-              footer={
-                <>
-                  <button onClick={() => setAttachModal(null)} className={`rounded-xl border px-4 py-2 text-sm ${btn}`}>
-                    Cancelar
-                  </button>
-                  {!isMapType && (
-                    <button
-                      onClick={() => confirmAttach(attachPath.trim(), attachName)}
-                      disabled={!attachPath.trim()}
-                      className="rounded-xl bg-gradient-to-r from-indigo-500 to-violet-500 px-5 py-2 text-sm font-semibold text-white shadow disabled:opacity-40"
-                    >
-                      Inserir
-                    </button>
-                  )}
-                </>
-              }
-            >
-              {isMapType ? (
-                <div className="mt-5 space-y-1.5 max-h-52 overflow-y-auto custom-scroll">
-                  {otherMaps.length === 0 ? (
-                    <p className="text-sm text-slate-500 italic">Nenhum outro mapa disponível.</p>
-                  ) : (
-                    otherMaps.map((m) => (
-                      <button
-                        key={m.id}
-                        onClick={() => {
-                          confirmAttach(`map://${m.id}`, m.title);
-                        }}
-                        className={`w-full text-left rounded-xl border px-4 py-2.5 text-sm transition ${
-                          isDark
-                            ? "border-white/10 bg-white/5 hover:bg-indigo-500/15 hover:border-indigo-400/50"
-                            : "border-black/10 bg-slate-50 hover:bg-indigo-50 hover:border-indigo-300"
-                        }`}
-                      >
-                        <span className="font-medium">{m.title}</span>
-                        <span className={`block text-xs mt-0.5 ${isDark ? "text-slate-500" : "text-slate-400"}`}>
-                          {m.template} · {m.nodes.length} nós
-                        </span>
-                      </button>
-                    ))
-                  )}
-                </div>
-              ) : (
-                <>
-                  <label className="block mt-5 text-xs text-slate-500">Caminho / URL</label>
-                  <input
-                    autoFocus
-                    value={attachPath}
-                    onChange={(ev) => setAttachPath(ev.target.value)}
-                    onKeyDown={(ev) => {
-                      if (ev.key === "Enter" && attachPath.trim()) confirmAttach(attachPath.trim(), attachName);
-                      if (ev.key === "Escape") setAttachModal(null);
-                    }}
-                    placeholder={
-                      att.type === "url" ? "https://exemplo.com ou C:\\arquivo.txt" : "C:\\arquivos\\foto.png"
-                    }
-                    className={`mt-1.5 w-full rounded-xl border px-4 py-2.5 text-sm outline-none ${inp}`}
-                  />
-                  <label className="block mt-3 text-xs text-slate-500">Nome (opcional)</label>
-                  <input
-                    value={attachName}
-                    onChange={(ev) => setAttachName(ev.target.value)}
-                    placeholder="Meu arquivo"
-                    className={`mt-1.5 w-full rounded-xl border px-4 py-2.5 text-sm outline-none ${inp}`}
-                  />
-                </>
-              )}
-
-              <div className="mt-5">
-                <label className="text-xs text-slate-500 block mb-2">Tipo</label>
-                <div className="flex gap-2 flex-wrap">
-                  {ATTACH_TYPES.map((t) => (
-                    <button
-                      key={t.type}
-                      onClick={() => setAttachModal({ nodeId: attachModal.nodeId, type: t.type })}
-                      className={`flex flex-col items-center rounded-xl border p-3 w-16 transition ${
-                        attachModal.type === t.type
-                          ? "border-indigo-400 bg-indigo-500/15 text-indigo-200"
-                          : isDark
-                            ? "border-white/10 bg-white/5 hover:bg-white/10"
-                            : "border-black/10 bg-white hover:bg-slate-50"
-                      }`}
-                    >
-                      <span className="emoji text-2xl">{t.icon}</span>
-                      <span className="text-[10px] mt-1">{t.label}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </Modal>
-          );
-        })()}
+      {attachModal && (
+        <AttachmentInsertDialog
+          isDark={isDark}
+          type={attachModal.type}
+          maps={ws.maps}
+          activeMapId={map.id}
+          path={attachPath}
+          name={attachName}
+          canPickFile={desktopApp}
+          outsideScope={attachOutsideScope}
+          onTypeChange={(type) => setAttachModal((current) => (current ? { ...current, type } : current))}
+          onPathChange={(value) => {
+            setAttachPath(value);
+            setAttachOutsideScope(false);
+          }}
+          onNameChange={setAttachName}
+          onPickFile={() => void pickAttachFile()}
+          onDropFiles={handleAttachFiles}
+          onConfirm={confirmAttach}
+          onCancel={() => setAttachModal(null)}
+        />
+      )}
 
       {/* ─── Modal de Visualização de Anexos do Nó ─── */}
       {nodeAttachModal &&
         (() => {
           const node = nodeMap.get(nodeAttachModal);
-          if (!node || !node.attachments?.length) return null;
+          if (!node) return null;
           return (
-            <Modal
-              open
-              onClose={() => setNodeAttachModal(null)}
-              title={`Anexos de "${node.title}"`}
+            <NodeAttachmentsDialog
               isDark={isDark}
-              size="md"
-              headerIcon={<span className="emoji text-lg">📎</span>}
-              footer={
-                <button
-                  onClick={() => setNodeAttachModal(null)}
-                  className={`rounded-xl border px-4 py-2 text-sm ${btn}`}
-                >
-                  Fechar
-                </button>
-              }
-            >
-              <div className="space-y-2">
-                {ATTACH_TYPES.map((cat) => {
-                  const items = node.attachments!.filter((a) => a.type === cat.type);
-                  if (items.length === 0) return null;
-                  return (
-                    <div key={cat.type}>
-                      <p className="text-[10px] uppercase tracking-[.15em] text-slate-500 mb-1">
-                        {cat.icon} {cat.label}
-                      </p>
-                      <div className="space-y-1">
-                        {items.map((a) => (
-                          <div
-                            key={a.id}
-                            className={`flex items-center justify-between rounded-lg border px-3 py-2 text-sm ${isDark ? "border-white/8 bg-white/[.03]" : "border-black/5 bg-slate-50"}`}
-                          >
-                            <div className="min-w-0 flex-1">
-                              <p className="font-medium truncate">{a.name}</p>
-                              <p
-                                className={`text-[10px] truncate font-mono ${isDark ? "text-slate-400" : "text-slate-500"}`}
-                              >
-                                {a.path}
-                              </p>
-                            </div>
-                            <div className="flex gap-1 ml-2">
-                              <button
-                                onClick={() => openAttach(a)}
-                                className="rounded-lg px-2 py-1 text-xs bg-indigo-500/20 text-indigo-300 hover:bg-indigo-500/30"
-                              >
-                                ▶ Abrir
-                              </button>
-                              <button
-                                onClick={() => {
-                                  removeAttachment(node.id, a.id);
-                                  setNodeAttachModal(null);
-                                }}
-                                className="rounded-lg px-2 py-1 text-xs text-rose-400 hover:bg-rose-500/10"
-                              >
-                                ✕
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </Modal>
+              node={node}
+              onClose={() => setNodeAttachModal(null)}
+              onOpen={(attachment) => void openAttach(attachment)}
+              onRemove={(attachmentId) => removeAttachment(node.id, attachmentId)}
+            />
           );
         })()}
 

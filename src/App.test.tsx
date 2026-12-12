@@ -316,6 +316,43 @@ describe("App: template Minimalista", () => {
   });
 });
 
+describe("App: anexos sem digitar caminho", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    delete (window as { __TAURI__?: unknown }).__TAURI__;
+    vi.restoreAllMocks();
+  });
+
+  it("Ctrl+L abre o diálogo, insere pelo caminho e mostra o anexo no nó", async () => {
+    render(<App />);
+    await screen.findByTestId("canvas");
+
+    fireEvent.click(nodeButtons()[0]);
+    fireEvent.keyDown(window, { key: "l", ctrlKey: true });
+
+    const dialog = await screen.findByRole("dialog", { name: "Inserir URL" });
+    const campo = within(dialog).getByPlaceholderText(/https:\/\/exemplo\.com/);
+    fireEvent.change(campo, { target: { value: '"C:\\Users\\Ana\\Downloads\\relatorio.pdf"' } });
+
+    // O caminho colado do Explorer vem entre aspas: elas saem antes de gravar.
+    fireEvent.click(within(dialog).getByRole("button", { name: "Inserir" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Inserir URL" })).toBeNull());
+    await waitFor(() => expect(screen.getByTitle(/1 anexo\(s\)\. Clique para ver\/abrir\./)).toBeTruthy());
+  });
+
+  it("soltar arquivo no navegador avisa que o caminho não é acessível", async () => {
+    render(<App />);
+    const canvas = await screen.findByTestId("canvas");
+
+    fireEvent.drop(canvas, {
+      dataTransfer: { files: [new File(["x"], "foto.png")], types: ["Files"] },
+    });
+
+    await screen.findByText(/navegador não informa o caminho/);
+  });
+});
+
 const BACKGROUND_DARK = {
   name: "Escuro",
   baseDark: "#112233",

@@ -42,6 +42,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![mark_close_listener_ready])
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             if cfg!(debug_assertions) || option_env!("APAMIND_HOMOLOGACAO").is_some() {
                 let mut logger = tauri_plugin_log::Builder::default()
