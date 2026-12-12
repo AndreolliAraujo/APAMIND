@@ -162,4 +162,8 @@ espaço em disco e limpeza de órfãos. Só entra se o uso real mostrar necessid
 - **Desvios registrados**: `EdgeLayer` (extração da camada de arestas), seta/rótulo na aresta e o
   redesenho completo da sidebar ficaram fora desta entrega (baixo valor vs. risco). A sidebar
   recebeu apenas ajustes leves; o overflow do cabeçalho ficou para uma entrega futura.
+- **Instalador da 0.9.1** (não assinado): `src-tauri/target/release/bundle/nsis/APAMIND_0.9.1_x64-setup.exe`,
+  2.395.834 bytes, SHA-256 `8DE92A2EC0E274893893CE98A41E853D211B450D2D6C541E30AB4B0B42F952B8`.
+- Branch `feat/0.9.1` publicada; PR a abrir em
+  `https://github.com/AndreolliAraujo/APAMIND/pull/new/feat/0.9.1`.
 - Próxima: **0.9.2 (B1 + D1)**.
