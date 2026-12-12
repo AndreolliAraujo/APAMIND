@@ -156,6 +156,7 @@ const SHORTCUTS: { keys: string; action: string }[] = [
   { keys: "Ctrl+L", action: "Inserir link/anexo" },
   { keys: "Ctrl+/", action: "Mostrar/ocultar atalhos" },
   { keys: "Ctrl+Shift+E", action: "Alternar mapa / estrutura" },
+  { keys: "Ctrl+.", action: "Modo foco (sair com Esc)" },
   { keys: "F", action: "Ajustar o mapa à tela" },
 ];
 
@@ -385,6 +386,9 @@ export default function App() {
   // Visão ativa: mapa (canvas) ou estrutura (outline). Preferência de sessão —
   // não entra no workspace, então mapa antigo continua abrindo igual.
   const [view, setView] = useState<"map" | "outline">("map");
+  // Modo foco: só o mapa (ou a estrutura) na tela, sem cabeçalho, painel e
+  // inspetor. Também é preferência de sessão e sai com Esc.
+  const [focusMode, setFocusMode] = useState(false);
 
   // UI states
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -1587,6 +1591,13 @@ export default function App() {
       }
       if (modalOpenRef.current) return;
 
+      // Modo foco: alterna nas duas visões e não toca no mapa.
+      if ((e.ctrlKey || e.metaKey) && e.key === ".") {
+        e.preventDefault();
+        setFocusMode((on) => !on);
+        return;
+      }
+
       // Alternador de visão. Vale nas duas telas; com diálogo aberto, não.
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "e") {
         e.preventDefault();
@@ -1667,6 +1678,10 @@ export default function App() {
         }
         if (editId) {
           setEditId(null);
+          return;
+        }
+        if (focusMode) {
+          setFocusMode(false);
           return;
         }
         setSel(new Set());
@@ -2048,7 +2063,7 @@ export default function App() {
 
       <div className="relative flex min-h-screen">
         {/* ─── SIDEBAR ──────────────────────────────── */}
-        {sidebarOpen && (
+        {sidebarOpen && !focusMode && (
           <Sidebar
             isDark={isDark}
             maps={ws.maps}
@@ -2060,355 +2075,381 @@ export default function App() {
           />
         )}
 
+        {/* Modo foco: única saída visível, já que o cabeçalho sai da tela. */}
+        {focusMode && (
+          <button
+            type="button"
+            onClick={() => setFocusMode(false)}
+            data-testid="focus-exit"
+            className="absolute right-3 top-3 z-30 rounded-xl border border-white/15 bg-slate-900/85 px-3 py-1.5 text-xs text-slate-200 shadow-lg backdrop-blur transition hover:bg-slate-800"
+            title="Sair do modo foco (Esc)"
+          >
+            Sair do foco · Esc
+          </button>
+        )}
+
         {/* ─── MAIN AREA ────────────────────────────── */}
         <section className="flex-1 flex flex-col min-w-0">
           {/* Toolbar */}
           {/* z-20: o backdrop-blur do painel cria stacking context; sem um z-index
               explícito o canvas (posicionado, depois no DOM) fica por cima e engole
               os cliques do popup de busca que transborda o header. */}
-          <header
-            className={`relative z-20 flex h-14 items-center justify-between border-b px-3 md:px-5 gap-2 ${panel}`}
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <button
-                onClick={() => setSidebarOpen((s) => !s)}
-                className={`hidden lg:block rounded-xl border px-2 py-1.5 text-xs ${btn}`}
-                title="Recolher menu"
-                aria-label="Alternar barra lateral"
-              >
-                ☰
-              </button>
-              <button onClick={openCreateModal} className={`lg:hidden rounded-xl border px-3 py-1.5 text-xs ${btn}`}>
-                + Novo
-              </button>
-              <div className="hidden md:block min-w-0">
-                {editingMapTitle ? (
-                  <input
-                    autoFocus
-                    value={mapTitleDraft}
-                    onChange={(ev) => setMapTitleDraft(ev.target.value)}
-                    onBlur={() => {
-                      if (mapTitleDraft.trim()) {
-                        updMap((m) => ({ ...m, title: mapTitleDraft.trim() }));
-                      }
-                      setEditingMapTitle(false);
-                    }}
-                    onKeyDown={(ev) => {
-                      if (ev.key === "Enter") {
-                        if (mapTitleDraft.trim()) updMap((m) => ({ ...m, title: mapTitleDraft.trim() }));
+          {!focusMode && (
+            <header
+              data-testid="app-header"
+              className={`relative z-20 flex h-14 items-center justify-between border-b px-3 md:px-5 gap-2 ${panel}`}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <button
+                  onClick={() => setSidebarOpen((s) => !s)}
+                  className={`hidden lg:block rounded-xl border px-2 py-1.5 text-xs ${btn}`}
+                  title="Recolher menu"
+                  aria-label="Alternar barra lateral"
+                >
+                  ☰
+                </button>
+                <button onClick={openCreateModal} className={`lg:hidden rounded-xl border px-3 py-1.5 text-xs ${btn}`}>
+                  + Novo
+                </button>
+                <div className="hidden md:block min-w-0">
+                  {editingMapTitle ? (
+                    <input
+                      autoFocus
+                      value={mapTitleDraft}
+                      onChange={(ev) => setMapTitleDraft(ev.target.value)}
+                      onBlur={() => {
+                        if (mapTitleDraft.trim()) {
+                          updMap((m) => ({ ...m, title: mapTitleDraft.trim() }));
+                        }
                         setEditingMapTitle(false);
-                      }
-                      if (ev.key === "Escape") setEditingMapTitle(false);
-                    }}
-                    className={`w-full rounded-lg border px-2 py-1 text-sm font-semibold outline-none ${inp}`}
-                  />
-                ) : (
-                  <h1
-                    className="flex items-center gap-1.5 text-sm font-semibold truncate cursor-pointer hover:opacity-70"
-                    onClick={() => {
-                      setMapTitleDraft(map.title);
-                      setEditingMapTitle(true);
-                    }}
-                    title="Clique para renomear"
-                  >
-                    <span className="truncate">{map.title}</span>
-                  </h1>
-                )}
-                <p aria-live="polite" className="text-xs text-slate-500">
-                  {templateLabel(map.template)} · {map.nodes.length} nós ·{" "}
-                  <span
-                    className={
-                      saveStatus === "error"
-                        ? "text-red-400"
-                        : saveStatus === "saving"
-                          ? "text-amber-400"
-                          : "text-emerald-500"
-                    }
-                  >
-                    {saveStatus === "saving" ? "Salvando…" : saveStatus === "error" ? "Erro ao salvar" : "Salvo"}
-                  </span>
-                </p>
-                {saveError && (
-                  <p role="alert" className="text-xs text-red-400 mt-1">
-                    {saveError}
-                  </p>
-                )}
-                {showStorageFull && (
-                  <p className="text-xs text-red-500 mt-1">
-                    Armazenamento local cheio! Algumas mudanças podem não ter sido salvas. Exporte um backup e remova
-                    mapas antigos.
-                  </p>
-                )}
-                {brokenLinks.length > 0 && (
-                  <p role="status" className="text-xs text-amber-400 mt-1">
-                    {brokenLinks.length === 1
-                      ? "1 link para outro mapa está quebrado (o mapa foi excluído ou não foi importado)."
-                      : `${brokenLinks.length} links para outros mapas estão quebrados.`}
-                  </p>
-                )}
-              </div>
-            </div>
-            <div className="flex items-center gap-1.5">
-              {/* Alternador Mapa / Estrutura (Ctrl+Shift+E) */}
-              <div
-                role="group"
-                aria-label="Modo de visualização"
-                className={`flex items-center overflow-hidden rounded-lg border ${isDark ? "border-white/10" : "border-black/10"}`}
-              >
-                <button
-                  onClick={() => changeView("map")}
-                  aria-pressed={view === "map"}
-                  title="Ver o mapa (Ctrl+Shift+E)"
-                  className={`px-2.5 py-1.5 text-xs transition ${view === "map" ? "bg-indigo-500/20 text-indigo-300" : isDark ? "text-slate-400 hover:bg-white/5" : "text-slate-500 hover:bg-black/5"}`}
-                >
-                  Mapa
-                </button>
-                <button
-                  onClick={() => changeView("outline")}
-                  aria-pressed={view === "outline"}
-                  title="Ler e editar a estrutura (Ctrl+Shift+E)"
-                  className={`border-l px-2.5 py-1.5 text-xs transition ${isDark ? "border-white/10" : "border-black/10"} ${view === "outline" ? "bg-indigo-500/20 text-indigo-300" : isDark ? "text-slate-400 hover:bg-white/5" : "text-slate-500 hover:bg-black/5"}`}
-                >
-                  Estrutura
-                </button>
-              </div>
-              {view === "map" && (
-                <button
-                  onClick={() => setShowLayoutModal(true)}
-                  className={`hidden md:flex items-center gap-1.5 rounded-lg bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 hover:bg-indigo-500/20 px-2.5 py-1.5 text-xs transition`}
-                  title="Auto-organizar"
-                >
-                  <Icon name="sparkles" size={14} />
-                  Organizar
-                </button>
-              )}
-              <span className={`hidden sm:block w-px h-6 mx-1 ${isDark ? "bg-white/10" : "bg-black/10"}`} />
-              {view === "map" && (
-                <button
-                  onClick={focusOnSelected}
-                  disabled={!selected}
-                  className={`rounded-lg border px-2 py-1.5 text-xs disabled:opacity-30 ${btn}`}
-                  title="Focar nó selecionado (selecione um nó primeiro)"
-                  aria-label="Focar nó selecionado (selecione um nó primeiro)"
-                >
-                  <Icon name="focus" />
-                </button>
-              )}
-              {view === "map" && (
-                <div className="relative">
-                  <button
-                    onClick={() => {
-                      setSearchOpen((s) => !s);
-                      setSearchQuery("");
-                      setSearchIdx(0);
-                    }}
-                    className={`flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs ${btn} ${searchOpen ? "border-indigo-400 bg-indigo-500/15 text-indigo-300" : ""}`}
-                    title="Buscar nós (Ctrl+F)"
-                  >
-                    <Icon name="search" size={14} />
-                    Buscar
-                  </button>
-                  {searchOpen && (
-                    <div
-                      role="dialog"
-                      aria-label="Busca de nós"
-                      className={`absolute right-0 top-full mt-1 z-50 rounded-2xl border shadow-2xl p-3 flex flex-col gap-2 ${isDark ? "border-white/10 bg-slate-900/95 backdrop-blur-xl" : "border-black/10 bg-white/95 backdrop-blur-xl"}`}
-                      style={{ width: 280 }}
-                      onMouseDown={(ev) => ev.stopPropagation()}
+                      }}
+                      onKeyDown={(ev) => {
+                        if (ev.key === "Enter") {
+                          if (mapTitleDraft.trim()) updMap((m) => ({ ...m, title: mapTitleDraft.trim() }));
+                          setEditingMapTitle(false);
+                        }
+                        if (ev.key === "Escape") setEditingMapTitle(false);
+                      }}
+                      className={`w-full rounded-lg border px-2 py-1 text-sm font-semibold outline-none ${inp}`}
+                    />
+                  ) : (
+                    <h1
+                      className="flex items-center gap-1.5 text-sm font-semibold truncate cursor-pointer hover:opacity-70"
+                      onClick={() => {
+                        setMapTitleDraft(map.title);
+                        setEditingMapTitle(true);
+                      }}
+                      title="Clique para renomear"
                     >
-                      <div className="flex items-center gap-2">
-                        <input
-                          autoFocus
-                          value={searchQuery}
-                          onChange={(ev) => {
-                            setSearchQuery(ev.target.value);
-                            setSearchIdx(0);
-                          }}
-                          onKeyDown={(ev) => {
-                            if (ev.key === "Escape") {
-                              setSearchOpen(false);
-                              setSearchQuery("");
-                            }
-                            if (ev.key === "Enter" && searchResults.length > 0) {
-                              const next = (searchIdx + 1) % searchResults.length;
-                              setSearchIdx(next);
-                              setSel(new Set([searchResults[next].id]));
-                              setInspectorOpen(false);
-                              const r = canvasRef.current?.getBoundingClientRect();
-                              if (r)
-                                setVp({
-                                  x: r.width / 2 - searchResults[next].x * 1.2,
-                                  y: r.height / 2 - searchResults[next].y * 1.2,
-                                  zoom: 1.2,
-                                });
-                            }
-                          }}
-                          placeholder="Buscar nos nós…"
-                          className={`flex-1 rounded-xl border px-3 py-1.5 text-sm outline-none ${inp}`}
-                        />
-                        <button
-                          onMouseDown={(ev) => {
-                            ev.preventDefault();
-                            ev.stopPropagation();
-                          }}
-                          onClick={() => {
-                            setSearchOpen(false);
-                            setSearchQuery("");
-                            setSearchIdx(0);
-                          }}
-                          className={`rounded-lg border px-2 py-1.5 text-xs ${btn}`}
-                          aria-label="Fechar busca"
-                        >
-                          <Icon name="close" size={14} />
-                        </button>
-                      </div>
-                      {searchQuery.trim() && (
-                        <div className="max-h-52 overflow-y-auto custom-scroll space-y-0.5">
-                          {searchResults.length === 0 ? (
-                            <p className="text-xs text-slate-500 px-2 py-1">Nenhum resultado</p>
-                          ) : (
-                            searchResults.map((n, i) => (
-                              <button
-                                key={n.id}
-                                onMouseDown={(ev) => {
-                                  ev.preventDefault();
-                                  ev.stopPropagation();
-                                }}
-                                onClick={() => {
-                                  setSel(new Set([n.id]));
-                                  setInspectorOpen(false);
-                                  const r = canvasRef.current?.getBoundingClientRect();
-                                  if (r) setVp({ x: r.width / 2 - n.x * 1.2, y: r.height / 2 - n.y * 1.2, zoom: 1.2 });
-                                  setSearchOpen(false);
-                                  setSearchQuery("");
-                                  setSearchIdx(0);
-                                }}
-                                className={`w-full text-left rounded-xl px-3 py-2 text-sm transition ${
-                                  i === searchIdx
-                                    ? "bg-indigo-500/20 text-indigo-300 border border-indigo-500/30"
-                                    : isDark
-                                      ? "hover:bg-white/5 text-slate-300"
-                                      : "hover:bg-slate-100 text-slate-700"
-                                }`}
-                              >
-                                <span className="font-medium truncate block">
-                                  {n.icon && <span className="mr-1">{n.icon}</span>}
-                                  {n.title}
-                                </span>
-                                {n.note && <span className="text-xs opacity-60 truncate block">{n.note}</span>}
-                              </button>
-                            ))
-                          )}
-                        </div>
-                      )}
-                      {searchResults.length > 1 && (
-                        <p className="text-[11px] text-slate-500 text-center">
-                          {searchIdx + 1} de {searchResults.length} — Enter para próximo
-                        </p>
-                      )}
-                    </div>
+                      <span className="truncate">{map.title}</span>
+                    </h1>
+                  )}
+                  <p aria-live="polite" className="text-xs text-slate-500">
+                    {templateLabel(map.template)} · {map.nodes.length} nós ·{" "}
+                    <span
+                      className={
+                        saveStatus === "error"
+                          ? "text-red-400"
+                          : saveStatus === "saving"
+                            ? "text-amber-400"
+                            : "text-emerald-500"
+                      }
+                    >
+                      {saveStatus === "saving" ? "Salvando…" : saveStatus === "error" ? "Erro ao salvar" : "Salvo"}
+                    </span>
+                  </p>
+                  {saveError && (
+                    <p role="alert" className="text-xs text-red-400 mt-1">
+                      {saveError}
+                    </p>
+                  )}
+                  {showStorageFull && (
+                    <p className="text-xs text-red-500 mt-1">
+                      Armazenamento local cheio! Algumas mudanças podem não ter sido salvas. Exporte um backup e remova
+                      mapas antigos.
+                    </p>
+                  )}
+                  {brokenLinks.length > 0 && (
+                    <p role="status" className="text-xs text-amber-400 mt-1">
+                      {brokenLinks.length === 1
+                        ? "1 link para outro mapa está quebrado (o mapa foi excluído ou não foi importado)."
+                        : `${brokenLinks.length} links para outros mapas estão quebrados.`}
+                    </p>
                   )}
                 </div>
-              )}
-              <button
-                onClick={undo}
-                disabled={past.length === 0}
-                className={`rounded-lg border px-2 py-1.5 text-xs disabled:opacity-30 ${btn}`}
-                title="Desfazer"
-                aria-label="Desfazer"
-              >
-                <Icon name="undo" />
-              </button>
-              <button
-                onClick={redo}
-                disabled={future.length === 0}
-                className={`rounded-lg border px-2 py-1.5 text-xs disabled:opacity-30 ${btn}`}
-                title="Refazer"
-                aria-label="Refazer"
-              >
-                <Icon name="redo" />
-              </button>
-              <span className={`hidden sm:block w-px h-6 ${isDark ? "bg-white/10" : "bg-black/10"}`} />
-              {view === "map" && (
-                <>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => setFocusMode(true)}
+                  className={`hidden sm:flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs ${btn}`}
+                  title="Modo foco (Ctrl+.)"
+                  aria-label="Modo foco (Ctrl+.)"
+                >
+                  <Icon name="focus" size={14} />
+                  Foco
+                </button>
+                {/* Alternador Mapa / Estrutura (Ctrl+Shift+E) */}
+                <div
+                  role="group"
+                  aria-label="Modo de visualização"
+                  className={`flex items-center overflow-hidden rounded-lg border ${isDark ? "border-white/10" : "border-black/10"}`}
+                >
                   <button
-                    onClick={() => setVp((v) => ({ ...v, zoom: clamp(v.zoom * 0.85, 0.1, 5) }))}
-                    className={`rounded-lg border px-2 py-1.5 text-xs ${btn}`}
-                    aria-label="Diminuir zoom"
+                    onClick={() => changeView("map")}
+                    aria-pressed={view === "map"}
+                    title="Ver o mapa (Ctrl+Shift+E)"
+                    className={`px-2.5 py-1.5 text-xs transition ${view === "map" ? "bg-indigo-500/20 text-indigo-300" : isDark ? "text-slate-400 hover:bg-white/5" : "text-slate-500 hover:bg-black/5"}`}
                   >
-                    <Icon name="zoomOut" />
-                  </button>
-                  <span data-testid="zoom-level" className="text-xs w-12 text-center tabular-nums">
-                    {Math.round(vp.zoom * 100)}%
-                  </span>
-                  <button
-                    onClick={() => setVp((v) => ({ ...v, zoom: clamp(v.zoom * 1.15, 0.1, 5) }))}
-                    className={`rounded-lg border px-2 py-1.5 text-xs ${btn}`}
-                    aria-label="Aumentar zoom"
-                  >
-                    <Icon name="zoomIn" />
+                    Mapa
                   </button>
                   <button
-                    onClick={fitView}
-                    className={`rounded-lg border px-2 py-1.5 text-xs ${btn}`}
-                    title="Ajustar (F)"
-                    aria-label="Ajustar (F)"
+                    onClick={() => changeView("outline")}
+                    aria-pressed={view === "outline"}
+                    title="Ler e editar a estrutura (Ctrl+Shift+E)"
+                    className={`border-l px-2.5 py-1.5 text-xs transition ${isDark ? "border-white/10" : "border-black/10"} ${view === "outline" ? "bg-indigo-500/20 text-indigo-300" : isDark ? "text-slate-400 hover:bg-white/5" : "text-slate-500 hover:bg-black/5"}`}
                   >
-                    <Icon name="fit" />
+                    Estrutura
                   </button>
-                </>
-              )}
-              <span className={`hidden sm:block w-px h-6 ${isDark ? "bg-white/10" : "bg-black/10"}`} />
-              <button
-                onClick={() => setShowImport(true)}
-                className={`hidden sm:flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs ${btn}`}
-                aria-label="Importar"
-              >
-                <Icon name="upload" size={14} />
-                Importar
-              </button>
-              <button
-                onClick={() => setShowExport(true)}
-                className={`hidden sm:flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs ${btn}`}
-                aria-label="Exportar"
-              >
-                <Icon name="download" size={14} />
-                Exportar
-              </button>
-              <button
-                onClick={() => setShowBgPanel(true)}
-                className={`hidden sm:flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs ${btn}`}
-                aria-label="Painel de fundo"
-              >
-                <Icon name="palette" size={14} />
-                Fundo
-              </button>
-              <button
-                onClick={() => setShortcutsOpen(true)}
-                className={`rounded-lg border px-2 py-1.5 text-xs ${btn}`}
-                title="Atalhos (Ctrl+/)"
-                aria-label="Atalhos de teclado"
-              >
-                <Icon name="keyboard" />
-              </button>
-              <button
-                onClick={() => setSidebarOpen((s) => !s)}
-                className={`hidden lg:flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs ${btn}`}
-                title="Ocultar/mostrar painel"
-                aria-label="Alternar barra lateral"
-              >
-                <Icon name={sidebarOpen ? "chevronLeft" : "chevronRight"} size={14} />
-                {sidebarOpen ? "Ocultar" : "Painel"}
-              </button>
-              <button
-                onClick={toggleTheme}
-                className="rounded-lg bg-gradient-to-r from-indigo-500 to-violet-500 px-3 py-1.5 text-xs font-medium text-white shadow shadow-indigo-500/20"
-                aria-label="Alternar tema claro/escuro"
-              >
-                <Icon name={isDark ? "sun" : "moon"} size={15} />
-              </button>
-            </div>
-          </header>
+                </div>
+                {view === "map" && (
+                  <button
+                    onClick={() => setShowLayoutModal(true)}
+                    className={`hidden md:flex items-center gap-1.5 rounded-lg bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 hover:bg-indigo-500/20 px-2.5 py-1.5 text-xs transition`}
+                    title="Auto-organizar"
+                  >
+                    <Icon name="sparkles" size={14} />
+                    Organizar
+                  </button>
+                )}
+                <span className={`hidden sm:block w-px h-6 mx-1 ${isDark ? "bg-white/10" : "bg-black/10"}`} />
+                {view === "map" && (
+                  <button
+                    onClick={focusOnSelected}
+                    disabled={!selected}
+                    className={`rounded-lg border px-2 py-1.5 text-xs disabled:opacity-30 ${btn}`}
+                    title="Focar nó selecionado (selecione um nó primeiro)"
+                    aria-label="Focar nó selecionado (selecione um nó primeiro)"
+                  >
+                    <Icon name="focus" />
+                  </button>
+                )}
+                {view === "map" && (
+                  <div className="relative">
+                    <button
+                      onClick={() => {
+                        setSearchOpen((s) => !s);
+                        setSearchQuery("");
+                        setSearchIdx(0);
+                      }}
+                      className={`flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs ${btn} ${searchOpen ? "border-indigo-400 bg-indigo-500/15 text-indigo-300" : ""}`}
+                      title="Buscar nós (Ctrl+F)"
+                    >
+                      <Icon name="search" size={14} />
+                      Buscar
+                    </button>
+                    {searchOpen && (
+                      <div
+                        role="dialog"
+                        aria-label="Busca de nós"
+                        className={`absolute right-0 top-full mt-1 z-50 rounded-2xl border shadow-2xl p-3 flex flex-col gap-2 ${isDark ? "border-white/10 bg-slate-900/95 backdrop-blur-xl" : "border-black/10 bg-white/95 backdrop-blur-xl"}`}
+                        style={{ width: 280 }}
+                        onMouseDown={(ev) => ev.stopPropagation()}
+                      >
+                        <div className="flex items-center gap-2">
+                          <input
+                            autoFocus
+                            value={searchQuery}
+                            onChange={(ev) => {
+                              setSearchQuery(ev.target.value);
+                              setSearchIdx(0);
+                            }}
+                            onKeyDown={(ev) => {
+                              if (ev.key === "Escape") {
+                                setSearchOpen(false);
+                                setSearchQuery("");
+                              }
+                              if (ev.key === "Enter" && searchResults.length > 0) {
+                                const next = (searchIdx + 1) % searchResults.length;
+                                setSearchIdx(next);
+                                setSel(new Set([searchResults[next].id]));
+                                setInspectorOpen(false);
+                                const r = canvasRef.current?.getBoundingClientRect();
+                                if (r)
+                                  setVp({
+                                    x: r.width / 2 - searchResults[next].x * 1.2,
+                                    y: r.height / 2 - searchResults[next].y * 1.2,
+                                    zoom: 1.2,
+                                  });
+                              }
+                            }}
+                            placeholder="Buscar nos nós…"
+                            className={`flex-1 rounded-xl border px-3 py-1.5 text-sm outline-none ${inp}`}
+                          />
+                          <button
+                            onMouseDown={(ev) => {
+                              ev.preventDefault();
+                              ev.stopPropagation();
+                            }}
+                            onClick={() => {
+                              setSearchOpen(false);
+                              setSearchQuery("");
+                              setSearchIdx(0);
+                            }}
+                            className={`rounded-lg border px-2 py-1.5 text-xs ${btn}`}
+                            aria-label="Fechar busca"
+                          >
+                            <Icon name="close" size={14} />
+                          </button>
+                        </div>
+                        {searchQuery.trim() && (
+                          <div className="max-h-52 overflow-y-auto custom-scroll space-y-0.5">
+                            {searchResults.length === 0 ? (
+                              <p className="text-xs text-slate-500 px-2 py-1">Nenhum resultado</p>
+                            ) : (
+                              searchResults.map((n, i) => (
+                                <button
+                                  key={n.id}
+                                  onMouseDown={(ev) => {
+                                    ev.preventDefault();
+                                    ev.stopPropagation();
+                                  }}
+                                  onClick={() => {
+                                    setSel(new Set([n.id]));
+                                    setInspectorOpen(false);
+                                    const r = canvasRef.current?.getBoundingClientRect();
+                                    if (r)
+                                      setVp({ x: r.width / 2 - n.x * 1.2, y: r.height / 2 - n.y * 1.2, zoom: 1.2 });
+                                    setSearchOpen(false);
+                                    setSearchQuery("");
+                                    setSearchIdx(0);
+                                  }}
+                                  className={`w-full text-left rounded-xl px-3 py-2 text-sm transition ${
+                                    i === searchIdx
+                                      ? "bg-indigo-500/20 text-indigo-300 border border-indigo-500/30"
+                                      : isDark
+                                        ? "hover:bg-white/5 text-slate-300"
+                                        : "hover:bg-slate-100 text-slate-700"
+                                  }`}
+                                >
+                                  <span className="font-medium truncate block">
+                                    {n.icon && <span className="mr-1">{n.icon}</span>}
+                                    {n.title}
+                                  </span>
+                                  {n.note && <span className="text-xs opacity-60 truncate block">{n.note}</span>}
+                                </button>
+                              ))
+                            )}
+                          </div>
+                        )}
+                        {searchResults.length > 1 && (
+                          <p className="text-[11px] text-slate-500 text-center">
+                            {searchIdx + 1} de {searchResults.length} — Enter para próximo
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+                <button
+                  onClick={undo}
+                  disabled={past.length === 0}
+                  className={`rounded-lg border px-2 py-1.5 text-xs disabled:opacity-30 ${btn}`}
+                  title="Desfazer"
+                  aria-label="Desfazer"
+                >
+                  <Icon name="undo" />
+                </button>
+                <button
+                  onClick={redo}
+                  disabled={future.length === 0}
+                  className={`rounded-lg border px-2 py-1.5 text-xs disabled:opacity-30 ${btn}`}
+                  title="Refazer"
+                  aria-label="Refazer"
+                >
+                  <Icon name="redo" />
+                </button>
+                <span className={`hidden sm:block w-px h-6 ${isDark ? "bg-white/10" : "bg-black/10"}`} />
+                {view === "map" && (
+                  <>
+                    <button
+                      onClick={() => setVp((v) => ({ ...v, zoom: clamp(v.zoom * 0.85, 0.1, 5) }))}
+                      className={`rounded-lg border px-2 py-1.5 text-xs ${btn}`}
+                      aria-label="Diminuir zoom"
+                    >
+                      <Icon name="zoomOut" />
+                    </button>
+                    <span data-testid="zoom-level" className="text-xs w-12 text-center tabular-nums">
+                      {Math.round(vp.zoom * 100)}%
+                    </span>
+                    <button
+                      onClick={() => setVp((v) => ({ ...v, zoom: clamp(v.zoom * 1.15, 0.1, 5) }))}
+                      className={`rounded-lg border px-2 py-1.5 text-xs ${btn}`}
+                      aria-label="Aumentar zoom"
+                    >
+                      <Icon name="zoomIn" />
+                    </button>
+                    <button
+                      onClick={fitView}
+                      className={`rounded-lg border px-2 py-1.5 text-xs ${btn}`}
+                      title="Ajustar (F)"
+                      aria-label="Ajustar (F)"
+                    >
+                      <Icon name="fit" />
+                    </button>
+                  </>
+                )}
+                <span className={`hidden sm:block w-px h-6 ${isDark ? "bg-white/10" : "bg-black/10"}`} />
+                <button
+                  onClick={() => setShowImport(true)}
+                  className={`hidden sm:flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs ${btn}`}
+                  aria-label="Importar"
+                >
+                  <Icon name="upload" size={14} />
+                  Importar
+                </button>
+                <button
+                  onClick={() => setShowExport(true)}
+                  className={`hidden sm:flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs ${btn}`}
+                  aria-label="Exportar"
+                >
+                  <Icon name="download" size={14} />
+                  Exportar
+                </button>
+                <button
+                  onClick={() => setShowBgPanel(true)}
+                  className={`hidden sm:flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs ${btn}`}
+                  aria-label="Painel de fundo"
+                >
+                  <Icon name="palette" size={14} />
+                  Fundo
+                </button>
+                <button
+                  onClick={() => setShortcutsOpen(true)}
+                  className={`rounded-lg border px-2 py-1.5 text-xs ${btn}`}
+                  title="Atalhos (Ctrl+/)"
+                  aria-label="Atalhos de teclado"
+                >
+                  <Icon name="keyboard" />
+                </button>
+                <button
+                  onClick={() => setSidebarOpen((s) => !s)}
+                  className={`hidden lg:flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs ${btn}`}
+                  title="Ocultar/mostrar painel"
+                  aria-label="Alternar barra lateral"
+                >
+                  <Icon name={sidebarOpen ? "chevronLeft" : "chevronRight"} size={14} />
+                  {sidebarOpen ? "Ocultar" : "Painel"}
+                </button>
+                <button
+                  onClick={toggleTheme}
+                  className="rounded-lg bg-gradient-to-r from-indigo-500 to-violet-500 px-3 py-1.5 text-xs font-medium text-white shadow shadow-indigo-500/20"
+                  aria-label="Alternar tema claro/escuro"
+                >
+                  <Icon name={isDark ? "sun" : "moon"} size={15} />
+                </button>
+              </div>
+            </header>
+          )}
 
           {/* ─── CANVAS / ESTRUTURA ─────────────────── */}
           {view === "outline" ? (
@@ -2688,7 +2729,7 @@ export default function App() {
               )}
 
               {/* Mini map */}
-              {mmBounds && map.nodes.length > 0 && (
+              {mmBounds && map.nodes.length > 0 && !focusMode && (
                 <div
                   className={`absolute bottom-4 left-4 rounded-2xl border hidden md:block overflow-hidden transition-all ${panel} ${minimapOpen ? "p-3" : "p-1.5"}`}
                 >
@@ -2745,7 +2786,7 @@ export default function App() {
         </section>
 
         {/* ─── INSPECTOR ───────────────────────────── */}
-        {selected && inspectorOpen && (
+        {selected && inspectorOpen && !focusMode && (
           <Inspector
             node={selected}
             isDark={isDark}
