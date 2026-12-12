@@ -1,4 +1,4 @@
-# ApaMind 0.9.3
+# ApaMind 0.9.4
 
 Editor local de mapas mentais para Windows, macOS e Linux. O workspace fica no armazenamento
 local do aplicativo; links HTTP(S) abrem no navegador padrão e anexos locais são abertos pelo
@@ -85,7 +85,7 @@ neste ambiente o esbuild falha ao remover temporários na pasta padrão do Windo
 desktop, o instalador sai em `src-tauri\target\release\bundle\nsis\`. O primeiro build Rust pode
 levar vários minutos.
 
-A configuração do app está em `src-tauri/tauri.conf.json`: nome `APAMIND`, versão `0.9.3`,
+A configuração do app está em `src-tauri/tauri.conf.json`: nome `APAMIND`, versão `0.9.4`,
 identificador `com.apamind.desktop`. O direcionamento do bundle Windows fica em
 `src-tauri/tauri.windows.conf.json` (somente `nsis`, com `installMode: currentUser`), usando a
 configuração por plataforma do Tauri. Os instaladores são artefatos locais; este repositório não

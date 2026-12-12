@@ -1,6 +1,28 @@
 # Changelog
 
+## 0.9.4 — 2026-12-12
+
+Correção do arrastar-e-soltar entregue na 0.9.3. Nada mais mudou: o formato do workspace continua o
+mesmo e nenhuma permissão foi ampliada.
+
+### Correção
+
+- **Arrastar arquivo não fazia nada** (nem no canvas, nem no diálogo de anexo). A causa: em
+  `@tauri-apps/api`, o callback de `onDragDropEvent` recebe o **Evento** (`{ event, id, payload }`) e
+  os dados do arrasto ficam em `event.payload` — `{ type, paths, position }`. O código lia `type`,
+  `paths` e `position` na raiz do callback, então `type` era sempre `undefined`, todo evento era
+  descartado e o soltar morria em silêncio (o Tauri já intercepta o arquivo, então nem o navegador
+  reagia).
+- O teste da 0.9.3 usava a mesma suposição errada e por isso passou. Ele agora reproduz o contrato
+  real: emite o envelope com `payload` e confere `type`, caminhos e posição convertida para pixels
+  CSS.
+- Verificação no navegador, com um Tauri simulado no boot: soltar dois arquivos sobre um cartão
+  anexou os dois **naquele** cartão ("2 anexos adicionados a …", selo atualizado) e soltar com o
+  diálogo aberto preencheu caminho, nome e tipo (planilha).
+
 ## 0.9.3 — 2026-12-12
+
+> O arrastar-e-soltar desta versão não funcionava; corrigido na 0.9.4. O resto da entrega vale.
 
 Anexar arquivos deixou de exigir digitar caminho. O formato do workspace não mudou (nenhum campo
 novo); mapas existentes abrem e salvam exatamente como antes.

@@ -157,9 +157,11 @@ describe("nativeFiles: prévia e arrastar-e-soltar", () => {
     const dispose = await native.listenFileDrop((event) => received.push(event));
     expect(typeof dispose).toBe("function");
 
-    handlers[0]?.({ type: "drop", paths: ["C:\\a\\foto.png"], position: { x: 200, y: 100 } });
-    handlers[0]?.({ type: "leave" });
-    handlers[0]?.({ type: "over", paths: [], position: { x: 10, y: 10 } });
+    // Contrato real da API: o callback recebe o Evento e os dados vêm em `payload`.
+    const emitir = (payload: unknown) => handlers[0]?.({ event: "tauri://drag-drop", id: 1, payload });
+    emitir({ type: "drop", paths: ["C:\\a\\foto.png"], position: { x: 200, y: 100 } });
+    emitir({ type: "leave" });
+    emitir({ type: "over", paths: [], position: { x: 10, y: 10 } });
 
     const ratio = window.devicePixelRatio || 1;
     expect(received[0]).toEqual({

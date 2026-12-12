@@ -188,6 +188,12 @@ export function assetUrlFor(path: string): string | null {
 /**
  * Escuta o arrastar-e-soltar nativo da janela (o webview do Tauri entrega os
  * caminhos reais; o evento HTML5 equivalente não traz caminho nenhum).
+ *
+ * Contrato da API (`@tauri-apps/api/webview`, `onDragDropEvent`): o callback
+ * recebe o **Evento** (`{ event, id, payload }`) e os dados do arrasto ficam em
+ * `event.payload` (`{ type, paths, position }`). Ler `type`/`paths` na raiz do
+ * callback — como era na 0.9.3 — devolvia sempre `undefined` e o soltar não fazia
+ * nada. O `position` chega como `PhysicalPosition`, em pixels físicos.
  */
 export async function listenFileDrop(handler: (event: DropEvent) => void): Promise<(() => void) | null> {
   const bridge = tauri();
@@ -213,8 +219,11 @@ export async function listenFileDrop(handler: (event: DropEvent) => void): Promi
   try {
     const webview = bridge.webview?.getCurrentWebview?.();
     if (webview?.onDragDropEvent) {
-      return await webview.onDragDropEvent((event) => {
-        const normalized = normalize(event);
+      return await webview.onDragDropEvent((raw) => {
+        // `payload` é o que interessa; a raiz (e o caso de um callback sem
+        // envelope) ficam como reserva para versões que mudem o formato.
+        const envelope = raw as { payload?: unknown };
+        const normalized = normalize(envelope?.payload) ?? normalize(raw);
         if (normalized) handler(normalized);
       });
     }

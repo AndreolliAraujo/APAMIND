@@ -27,8 +27,9 @@ Aprovado em 2026-12-12. Este documento é a referência de escopo e ordem das en
 | 0.9.1 | A2 | Acabamento do canvas + cabeçalho/sidebar reorganizados | 6 dias | Baixo |
 | 0.9.2 | A2.1 | Correções do teste + galeria com organogramas de linha reta | 2 dias | Baixo |
 | 0.9.3 | B1 + D1 | Arquivos sem digitar caminho + `Inspector` extraído | 5 dias | Médio |
-| 0.9.4 | C | Outline, foco, apresentação, PDF | 6 dias | Baixo |
-| 0.9.5 | B2 + D2 | Biblioteca de mapas + componentes finais | 8 dias | Baixo |
+| 0.9.4 | A2.2 | Correção do arrastar-e-soltar da 0.9.3 | 1 dia | Baixo |
+| 0.9.5 | C | Outline, foco, apresentação, PDF | 6 dias | Baixo |
+| 0.9.6 | B2 + D2 | Biblioteca de mapas + componentes finais | 8 dias | Baixo |
 | 0.10.0 | B3 (condicional) | Anexos gerenciados (cópia + backup com arquivos) | 6 dias | Alto |
 
 Justificativa da ordem:
@@ -89,7 +90,7 @@ depende do botão direito.
 - D1: extrair `Inspector` e `Sidebar` do `App.tsx`; estado continua no `App`.
 - **Aceite:** anexar, abrir e visualizar um arquivo sem nunca digitar `C:\`.
 
-## 0.9.4 — "Ler e apresentar" (C)
+## 0.9.5 — "Ler e apresentar" (C)
 
 - Alternador **Mapa / Outline**; outline editável com `Tab`/`Shift+Tab` e `Ctrl+↑/↓`.
 - Modo foco (`Ctrl+.`).
@@ -97,7 +98,7 @@ depende do botão direito.
 - Exportar PDF via impressão do sistema ("Imprimir → Salvar como PDF"), sem biblioteca nova.
 - **Aceite:** abrir mapa, ir ao outline, voltar, apresentar e gerar PDF.
 
-## 0.9.5 — "Biblioteca" (B2 + D2)
+## 0.9.6 — "Biblioteca" (B2 + D2)
 
 - Campos opcionais no workspace: `favorite`, `folderId` e lista de pastas; atualizar
   `docs/contracts/workspace.schema.json` e os testes de integridade.
@@ -225,5 +226,28 @@ espaço em disco e limpeza de órfãos. Só entra se o uso real mostrar necessid
   Cresceu ~123 KB sobre a 0.9.2 por causa do plugin de diálogo (`rfd`) e do `protocol-asset`.
 - Branch `feat/0.9.3` publicada (empilhada na `feat/0.9.2`); PR a abrir em
   `https://github.com/AndreolliAraujo/APAMIND/pull/new/feat/0.9.3`.
-- Próxima: **0.9.4 (C — ler e apresentar)**.
+- **Falha encontrada no teste do usuário**: o arrastar-e-soltar não funcionava (itens 2 e 3 do
+  roteiro). O resto da entrega passou. Corrigido na 0.9.4.
+
+## 0.9.4 — registros de execução
+
+- **2026-12-12** — tag `rollback/pre-0.9.4` criada em `463ba7a`; branch `feat/0.9.4` (empilhada na
+  0.9.3).
+- **Causa**: o callback de `onDragDropEvent` recebe o **Evento** e os dados vêm em `event.payload`
+  (`{ type, paths, position }`); o código lia tudo na raiz, então `type` era `undefined` e cada
+  evento era descartado. Como o Tauri já intercepta o arquivo solto, o resultado era silêncio total.
+- **Correção**: `listenFileDrop` normaliza a partir de `event.payload` (com a raiz como reserva). O
+  teste passou a reproduzir o contrato real — o da 0.9.3 repetia a suposição errada e por isso
+  passou verde com a funcionalidade quebrada.
+- **Verificação**: 294 testes verdes e, no navegador, um Tauri simulado instalado **antes** do boot
+  (para o listener registrar como no desktop): dois arquivos soltos no centro de um cartão foram
+  anexados àquele cartão (aviso "2 anexos adicionados a …" e selo atualizado) e, com o diálogo
+  aberto, o soltar preencheu caminho, nome e tipo. Sem justificativa para nova permissão: nenhuma
+  foi tocada.
+- **Instalador da 0.9.4** (não assinado): `src-tauri/target/release/bundle/nsis/APAMIND_0.9.4_x64-setup.exe`,
+  2.514.655 bytes, SHA-256 `74AC0A62C3A2955BC158EC9254A7BD6C931B9F7263DA7674114ACA80EDF0256C`.
+  Substitui a 0.9.3, cujo arrastar-e-soltar não funcionava.
+- Branch `feat/0.9.4` publicada (empilhada na `feat/0.9.3`); PR a abrir em
+  `https://github.com/AndreolliAraujo/APAMIND/pull/new/feat/0.9.4`.
+- Próxima: **0.9.5 (C — ler e apresentar)**.
 
