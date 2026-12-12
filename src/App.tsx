@@ -88,6 +88,11 @@ import {
 } from "./core/minimal";
 import { CloseFailureDialog, ColorInput, CtxBtn, EmojiPicker } from "./components/AppControls";
 import { RecoveryDialog } from "./components/RecoveryDialog";
+import { Modal, ConfirmDialog } from "./components/Modal";
+import { ToastViewport, toastError, toastInfo } from "./components/Toast";
+import { Icon } from "./components/Icon";
+import { buttonClass, fieldClass, panelClass } from "./ui/tokens";
+import { TEMPLATE_LABELS, templateLabel } from "./ui/labels";
 
 // ── Types ──────────────────────────────────────────────────────────
 
@@ -360,6 +365,34 @@ export default function App() {
   // Clipboard
   const [clipboard, setClipboard] = useState<MapClipboard | null>(null);
 
+  // Confirmação assíncrona (substitui window.confirm). Uma pergunta por vez;
+  // abrir outra resolve a anterior como "cancelado" para não ficar pendurada.
+  const [confirmRequest, setConfirmRequest] = useState<{
+    title: string;
+    message: string;
+    confirmLabel?: string;
+    danger?: boolean;
+  } | null>(null);
+  const confirmResolver = useRef<((value: boolean) => void) | null>(null);
+  function askConfirm(request: {
+    title: string;
+    message: string;
+    confirmLabel?: string;
+    danger?: boolean;
+  }): Promise<boolean> {
+    return new Promise((resolve) => {
+      confirmResolver.current?.(false);
+      confirmResolver.current = resolve;
+      setConfirmRequest(request);
+    });
+  }
+  function resolveConfirm(value: boolean) {
+    const resolve = confirmResolver.current;
+    confirmResolver.current = null;
+    setConfirmRequest(null);
+    resolve?.(value);
+  }
+
   // Undo / redo
   const [history, setHistory] = useState(createMapHistory);
   const { past, future } = history;
@@ -519,7 +552,7 @@ export default function App() {
         try {
           await preserveRecoveryCopy(conflict.file.raw, String(Date.now()));
         } catch (e) {
-          window.alert(`Não foi possível preservar o arquivo atual: ${String(e)}`);
+          toastError(`Não foi possível preservar o arquivo atual: ${String(e)}`);
           return;
         }
       }
@@ -569,13 +602,9 @@ export default function App() {
 
   // ── Theme helpers ────────────────────────────────────
   const bg = isDark ? "text-slate-100" : "text-slate-900";
-  const panel = isDark
-    ? "border-white/10 bg-white/[.04] backdrop-blur-2xl"
-    : "border-black/8 bg-white/70 backdrop-blur-2xl";
-  const inp = isDark ? "border-white/10 bg-white/5 text-white" : "border-black/10 bg-white text-slate-900";
-  const btn = isDark
-    ? "border-white/10 bg-white/5 hover:bg-white/10 text-slate-200"
-    : "border-black/10 bg-white hover:bg-slate-50 text-slate-700";
+  const panel = panelClass(isDark);
+  const inp = fieldClass(isDark);
+  const btn = buttonClass(isDark);
   // Modelo ativo: define o desenho das conexões e a decoração de fundo.
   const activePreset = presetById(map.layoutPreset);
   const decorationAxisY = activePreset?.edgeStyle === "timeline" ? timelineAxisY(map.nodes) : 0;
@@ -831,7 +860,7 @@ export default function App() {
       attachModal.type === "url" ? (normalizeSchemeLessWebAddress(normalized) ?? normalized) : normalized;
     const existing = nodeMap.get(attachModal.nodeId)?.attachments ?? [];
     if (existing.some((item) => normalizeReferenceKey(item.path) === normalizeReferenceKey(storedPath))) {
-      window.alert("Este destino já está anexado a este nó.");
+      toastInfo("Este destino já está anexado a este nó.");
       return;
     }
     pushUndo();
@@ -858,8 +887,9 @@ export default function App() {
     await openAttachment(att, {
       workspace: ws,
       switchMap,
-      alert: (message) => window.alert(message),
-      confirm: (message) => window.confirm(message),
+      alert: (message) => toastError(message),
+      confirm: (message) =>
+        askConfirm({ title: "Confirmar abertura", message, confirmLabel: "Abrir mesmo assim", danger: true }),
       tauri: (window as any).__TAURI__,
       openBrowserUrl: (url) => {
         window.open(url, "_blank", "noopener,noreferrer");
@@ -910,7 +940,7 @@ export default function App() {
 
   // ── Import / Export UI ───────────────────────────────
   async function handleImport(file: File) {
-    const fail = (message: string) => alert(`Falha ao importar "${file.name}":\n\n${message}`);
+    const fail = (message: string) => toastError(`Falha ao importar "${file.name}":\n\n${message}`);
     const succeed = (map: MMap) => {
       setWs((w) => {
         const next = { active: map.id, maps: [...w.maps, map] };
@@ -928,7 +958,14 @@ export default function App() {
       return;
     }
     if (result.kind === "backup") {
-      if (!confirm(`Este arquivo contém ${result.maps.length} mapa(s). Deseja importar todos?`)) return;
+      if (
+        !(await askConfirm({
+          title: "Importar backup",
+          message: `Este arquivo contém ${result.maps.length} mapa(s). Deseja importar todos?`,
+          confirmLabel: "Importar todos",
+        }))
+      )
+        return;
       setWs((w) => {
         const next = { active: result.maps[0].id, maps: [...w.maps, ...result.maps] };
         void saveWs(next);
@@ -979,19 +1016,20 @@ export default function App() {
     setHistory(createMapHistory());
   }
 
-  function deleteMap(id: string) {
+  async function deleteMap(id: string) {
     const current = wsRef.current;
     const target = current.maps.find((m) => m.id === id);
     if (!target) return;
     const references = countMapReferences(current.maps, id);
     const referenceWarning =
       references > 0 ? `\n\nAtenção: ${references} link(s) em outros mapas apontam para ele e ficarão quebrados.` : "";
-    if (
-      !window.confirm(
-        `Excluir o mapa "${target.title}"? A exclusão de um mapa não pode ser desfeita.${referenceWarning}`,
-      )
-    )
-      return;
+    const confirmed = await askConfirm({
+      title: "Excluir mapa",
+      message: `Excluir o mapa "${target.title}"? A exclusão de um mapa não pode ser desfeita.${referenceWarning}`,
+      confirmLabel: "Excluir mapa",
+      danger: true,
+    });
+    if (!confirmed) return;
     const wasActive = current.active === id;
     const newWs = removeMapFromWorkspace(current, id);
     if (newWs === current) return;
@@ -1204,34 +1242,22 @@ export default function App() {
         }
       }
       if (e.key === "Escape") {
-        // Modais têm prioridade — fecha qualquer modal aberto antes
-        const anyModalOpen = !!(
-          showModal ||
-          showExport ||
-          showImport ||
-          showNotesModal ||
-          showChecklistModal ||
-          showLayoutModal ||
-          showBgPanel ||
-          attachModal ||
-          nodeAttachModal ||
-          ctx
-        );
-        if (anyModalOpen) {
-          setShowModal(false);
-          setShowExport(false);
-          setShowImport(false);
-          setShowNotesModal(false);
-          setShowChecklistModal(false);
-          setShowLayoutModal(false);
-          setShowBgPanel(false);
-          setAttachModal(null);
-          setNodeAttachModal(null);
+        // Diálogos modais cuidam do próprio Escape (Modal). Aqui ficam apenas os
+        // elementos que vivem no canvas.
+        if (ctx) {
           setCtx(null);
           return;
         }
+        if (searchOpen) {
+          setSearchOpen(false);
+          setSearchQuery("");
+          return;
+        }
+        if (editId) {
+          setEditId(null);
+          return;
+        }
         setSel(new Set());
-        setEditId(null);
         setCtx(null);
       }
       if ((e.ctrlKey || e.metaKey) && e.key === "a") {
@@ -1593,7 +1619,7 @@ export default function App() {
                     <button
                       onClick={(ev) => {
                         ev.stopPropagation();
-                        deleteMap(m.id);
+                        void deleteMap(m.id);
                       }}
                       className="opacity-0 group-hover:opacity-50 hover:!opacity-100 ml-1 text-xs px-1"
                     >
@@ -2933,189 +2959,164 @@ export default function App() {
       )}
 
       {/* ─── CREATE MAP MODAL ───────────────────────── */}
-      {showModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4"
-          onClick={() => setShowModal(false)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            onClick={(ev) => ev.stopPropagation()}
-            className={`w-full max-w-lg rounded-3xl border p-6 shadow-2xl ${isDark ? "border-white/10 bg-[#0e111d]" : "border-black/10 bg-white"}`}
-          >
-            <h3 className="text-xl font-semibold">Criar novo mapa</h3>
-            <p className={`text-sm mt-1 ${isDark ? "text-slate-400" : "text-slate-500"}`}>
-              Escolha um nome e um modelo
-            </p>
-            <label className="block mt-5 text-xs text-slate-500">Nome do mapa</label>
-            <input
-              autoFocus
-              value={draftTitle}
-              onChange={(ev) => setDraftTitle(ev.target.value)}
-              onKeyDown={(ev) => {
-                if (ev.key === "Enter") confirmCreate();
-              }}
-              placeholder="Ex: Planejamento Q1"
-              className={`mt-1.5 w-full rounded-xl border px-4 py-2.5 text-sm outline-none ${inp}`}
-            />
-            <label className="block mt-4 text-xs text-slate-500">Modelo</label>
-            <div className="grid grid-cols-4 gap-1.5 mt-2">
-              {TEMPLATES.map((t) => (
-                <button
-                  key={t}
-                  onClick={() => setDraftTpl(t)}
-                  className={`rounded-xl border px-2 py-2 text-xs transition ${draftTpl === t ? "border-indigo-400 bg-indigo-500/15 text-indigo-200" : btn}`}
-                >
-                  {t}
-                </button>
-              ))}
-            </div>
-            <div className="flex justify-end gap-2 mt-6">
-              <button onClick={() => setShowModal(false)} className={`rounded-xl border px-4 py-2 text-sm ${btn}`}>
-                Cancelar
-              </button>
-              <button
-                onClick={confirmCreate}
-                className="rounded-xl bg-gradient-to-r from-indigo-500 to-violet-500 px-5 py-2 text-sm font-semibold text-white shadow"
-              >
-                Criar mapa
-              </button>
-            </div>
-          </div>
+      <Modal
+        open={showModal}
+        onClose={() => setShowModal(false)}
+        title="Criar novo mapa"
+        description="Escolha um nome e um modelo"
+        isDark={isDark}
+        size="lg"
+        footer={
+          <>
+            <button onClick={() => setShowModal(false)} className={`rounded-xl border px-4 py-2 text-sm ${btn}`}>
+              Cancelar
+            </button>
+            <button
+              onClick={confirmCreate}
+              className="rounded-xl bg-gradient-to-r from-indigo-500 to-violet-500 px-5 py-2 text-sm font-semibold text-white shadow"
+            >
+              Criar mapa
+            </button>
+          </>
+        }
+      >
+        <label className="block text-xs text-slate-500">Nome do mapa</label>
+        <input
+          autoFocus
+          value={draftTitle}
+          onChange={(ev) => setDraftTitle(ev.target.value)}
+          onKeyDown={(ev) => {
+            if (ev.key === "Enter") confirmCreate();
+          }}
+          placeholder="Ex: Planejamento Q1"
+          className={`mt-1.5 w-full rounded-xl border px-4 py-2.5 text-sm outline-none ${inp}`}
+        />
+        <label className="mt-4 block text-xs text-slate-500">Modelo</label>
+        <div className="mt-2 grid grid-cols-3 gap-1.5 sm:grid-cols-4">
+          {TEMPLATES.map((t) => (
+            <button
+              key={t}
+              onClick={() => setDraftTpl(t)}
+              className={`rounded-xl border px-2 py-2 text-xs transition ${draftTpl === t ? "border-indigo-400 bg-indigo-500/15 text-indigo-200" : btn}`}
+            >
+              {TEMPLATE_LABELS[t]}
+            </button>
+          ))}
         </div>
-      )}
+      </Modal>
 
       {/* ─── EXPORT MODAL ───────────────────────────── */}
-      {showExport && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4"
-          onClick={() => setShowExport(false)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            onClick={(ev) => ev.stopPropagation()}
-            className={`w-full max-w-md rounded-3xl border p-6 shadow-2xl ${isDark ? "border-white/10 bg-[#0e111d]" : "border-black/10 bg-white"}`}
+      <Modal
+        open={showExport}
+        onClose={() => setShowExport(false)}
+        title="Exportar mapa"
+        description="Escolha o formato de saída"
+        isDark={isDark}
+        size="md"
+        footer={
+          <button onClick={() => setShowExport(false)} className={`rounded-xl border px-4 py-2 text-sm ${btn}`}>
+            Fechar
+          </button>
+        }
+      >
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            onClick={() => {
+              exportJSON(map);
+              setShowExport(false);
+            }}
+            className={`rounded-xl border px-4 py-3 text-sm ${btn}`}
           >
-            <h3 className="text-xl font-semibold">Exportar mapa</h3>
-            <p className={`text-sm mt-1 ${isDark ? "text-slate-400" : "text-slate-500"}`}>Escolha o formato de saída</p>
-            <div className="grid grid-cols-2 gap-2 mt-5">
-              <button
-                onClick={() => {
-                  exportJSON(map);
-                  setShowExport(false);
-                }}
-                className={`rounded-xl border px-4 py-3 text-sm ${btn}`}
-              >
-                📄 Mapa (JSON)
-              </button>
-              <button
-                onClick={() => {
-                  exportWorkspaceBackup(ws.maps);
-                  setShowExport(false);
-                }}
-                className={`rounded-xl border border-indigo-500/30 bg-indigo-500/10 text-indigo-300 px-4 py-3 text-sm hover:bg-indigo-500/20`}
-              >
-                💾 Backup Total (Todos os Mapas)
-              </button>
-              <button
-                onClick={() => {
-                  exportMarkdown(map);
-                  setShowExport(false);
-                }}
-                className={`rounded-xl border px-4 py-3 text-sm ${btn}`}
-              >
-                📝 Markdown
-              </button>
-              <button
-                onClick={() => {
-                  exportSVG(map, isDark);
-                  setShowExport(false);
-                }}
-                className={`rounded-xl border px-4 py-3 text-sm ${btn}`}
-              >
-                🎨 SVG
-              </button>
-              <button
-                onClick={() => {
-                  exportPNG(map, isDark);
-                  setShowExport(false);
-                }}
-                className={`rounded-xl border px-4 py-3 text-sm ${btn}`}
-              >
-                🖼 PNG
-              </button>
-              <button
-                onClick={() => {
-                  exportHTML(map, isDark);
-                  setShowExport(false);
-                }}
-                className={`rounded-xl border px-4 py-3 text-sm ${btn}`}
-              >
-                🌐 HTML
-              </button>
-              <button
-                onClick={() => {
-                  printMap(map, isDark);
-                  setShowExport(false);
-                }}
-                className={`rounded-xl border px-4 py-3 text-sm ${btn}`}
-              >
-                🖨 Imprimir
-              </button>
-            </div>
-            <div className="flex justify-end mt-5">
-              <button onClick={() => setShowExport(false)} className={`rounded-xl border px-4 py-2 text-sm ${btn}`}>
-                Fechar
-              </button>
-            </div>
-          </div>
+            📄 Mapa (JSON)
+          </button>
+          <button
+            onClick={() => {
+              exportWorkspaceBackup(ws.maps);
+              setShowExport(false);
+            }}
+            className={`rounded-xl border border-indigo-500/30 bg-indigo-500/10 text-indigo-300 px-4 py-3 text-sm hover:bg-indigo-500/20`}
+          >
+            💾 Backup Total (Todos os Mapas)
+          </button>
+          <button
+            onClick={() => {
+              exportMarkdown(map);
+              setShowExport(false);
+            }}
+            className={`rounded-xl border px-4 py-3 text-sm ${btn}`}
+          >
+            📝 Markdown
+          </button>
+          <button
+            onClick={() => {
+              exportSVG(map, isDark);
+              setShowExport(false);
+            }}
+            className={`rounded-xl border px-4 py-3 text-sm ${btn}`}
+          >
+            🎨 SVG
+          </button>
+          <button
+            onClick={() => {
+              exportPNG(map, isDark);
+              setShowExport(false);
+            }}
+            className={`rounded-xl border px-4 py-3 text-sm ${btn}`}
+          >
+            🖼 PNG
+          </button>
+          <button
+            onClick={() => {
+              exportHTML(map, isDark);
+              setShowExport(false);
+            }}
+            className={`rounded-xl border px-4 py-3 text-sm ${btn}`}
+          >
+            🌐 HTML
+          </button>
+          <button
+            onClick={() => {
+              printMap(map, isDark);
+              setShowExport(false);
+            }}
+            className={`rounded-xl border px-4 py-3 text-sm ${btn}`}
+          >
+            🖨 Imprimir
+          </button>
         </div>
-      )}
+      </Modal>
 
       {/* ─── IMPORT MODAL ───────────────────────────── */}
-      {showImport && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4"
-          onClick={() => setShowImport(false)}
+      <Modal
+        open={showImport}
+        onClose={() => setShowImport(false)}
+        title="Importar mapa"
+        description="Selecione um arquivo compatível"
+        isDark={isDark}
+        size="md"
+        footer={
+          <button onClick={() => setShowImport(false)} className={`rounded-xl border px-4 py-2 text-sm ${btn}`}>
+            Fechar
+          </button>
+        }
+      >
+        <label
+          className={`flex h-28 w-full cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed transition ${isDark ? "border-white/10 bg-white/[.02] hover:border-white/20" : "border-black/10 bg-slate-50 hover:border-black/20"}`}
         >
-          <div
-            role="dialog"
-            aria-modal="true"
-            onClick={(ev) => ev.stopPropagation()}
-            className={`w-full max-w-md rounded-3xl border p-6 shadow-2xl ${isDark ? "border-white/10 bg-[#0e111d]" : "border-black/10 bg-white"}`}
-          >
-            <h3 className="text-xl font-semibold">Importar mapa</h3>
-            <p className={`text-sm mt-1 ${isDark ? "text-slate-400" : "text-slate-500"}`}>
-              Selecione um arquivo compatível
-            </p>
-            <div className="mt-5 space-y-2">
-              <label
-                className={`flex flex-col items-center justify-center w-full h-28 rounded-2xl border-2 border-dashed cursor-pointer transition ${isDark ? "border-white/10 hover:border-white/20 bg-white/[.02]" : "border-black/10 hover:border-black/20 bg-slate-50"}`}
-              >
-                <span className="text-2xl mb-1">📁</span>
-                <span className="text-sm">Clique para selecionar arquivo</span>
-                <span className="text-xs text-slate-500 mt-1">Backup Total, JSON, Markdown, FreeMind, XMind, OPML</span>
-                <input
-                  type="file"
-                  className="hidden"
-                  accept=".json,.md,.markdown,.mm,.xmind,.opml"
-                  onChange={(ev) => {
-                    const f = ev.target.files?.[0];
-                    if (f) handleImport(f);
-                  }}
-                />
-              </label>
-            </div>
-            <div className="flex justify-end mt-5">
-              <button onClick={() => setShowImport(false)} className={`rounded-xl border px-4 py-2 text-sm ${btn}`}>
-                Fechar
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+          <span className="emoji mb-1 text-2xl">📁</span>
+          <span className="text-sm">Clique para selecionar arquivo</span>
+          <span className="mt-1 text-xs text-slate-500">Backup Total, JSON, Markdown, FreeMind, XMind, OPML</span>
+          <input
+            type="file"
+            className="hidden"
+            accept=".json,.md,.markdown,.mm,.xmind,.opml"
+            onChange={(ev) => {
+              const f = ev.target.files?.[0];
+              if (f) void handleImport(f);
+            }}
+          />
+        </label>
+      </Modal>
 
       {/* ─── Modal de Inserção de Anexo ─────────────── */}
       {attachModal &&
@@ -3124,25 +3125,37 @@ export default function App() {
           const isMapType = attachModal.type === "map";
           const otherMaps = ws.maps.filter((m) => m.id !== map.id);
           return (
-            <div
-              className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4"
-              onClick={() => setAttachModal(null)}
+            <Modal
+              open
+              onClose={() => setAttachModal(null)}
+              title={`Inserir ${att.label}`}
+              description={
+                isMapType
+                  ? "Selecione um mapa do workspace para vincular"
+                  : att.type === "url"
+                    ? "Cole o endereço web ou caminho local (file:// ou C:\\)"
+                    : "Cole o caminho local ou URL do arquivo"
+              }
+              isDark={isDark}
+              size="lg"
+              headerIcon={<span className="emoji text-lg">{att.icon}</span>}
+              footer={
+                <>
+                  <button onClick={() => setAttachModal(null)} className={`rounded-xl border px-4 py-2 text-sm ${btn}`}>
+                    Cancelar
+                  </button>
+                  {!isMapType && (
+                    <button
+                      onClick={() => confirmAttach(attachPath.trim(), attachName)}
+                      disabled={!attachPath.trim()}
+                      className="rounded-xl bg-gradient-to-r from-indigo-500 to-violet-500 px-5 py-2 text-sm font-semibold text-white shadow disabled:opacity-40"
+                    >
+                      Inserir
+                    </button>
+                  )}
+                </>
+              }
             >
-              <div
-                role="dialog"
-                aria-modal="true"
-                onClick={(ev) => ev.stopPropagation()}
-                className={`w-full max-w-lg rounded-3xl border p-6 shadow-2xl ${isDark ? "border-white/10 bg-[#0e111d]" : "border-black/10 bg-white"}`}
-              >
-                <h3 className="text-xl font-semibold">📎 Inserir {att.label}</h3>
-                <p className={`text-sm mt-1 ${isDark ? "text-slate-400" : "text-slate-500"}`}>
-                  {isMapType
-                    ? "Selecione um mapa do workspace para vincular"
-                    : att.type === "url"
-                      ? "Cole o endereço web ou caminho local (file:// ou C:\\)"
-                      : "Cole o caminho local ou URL do arquivo"}
-                </p>
-
                 {isMapType ? (
                   <div className="mt-5 space-y-1.5 max-h-52 overflow-y-auto custom-scroll">
                     {otherMaps.length === 0 ? (
@@ -3215,23 +3228,7 @@ export default function App() {
                     ))}
                   </div>
                 </div>
-
-                <div className="flex justify-end gap-2 mt-6">
-                  <button onClick={() => setAttachModal(null)} className={`rounded-xl border px-4 py-2 text-sm ${btn}`}>
-                    Cancelar
-                  </button>
-                  {!isMapType && (
-                    <button
-                      onClick={() => confirmAttach(attachPath.trim(), attachName)}
-                      disabled={!attachPath.trim()}
-                      className="rounded-xl bg-gradient-to-r from-indigo-500 to-violet-500 px-5 py-2 text-sm font-semibold text-white shadow disabled:opacity-40"
-                    >
-                      Inserir
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
+            </Modal>
           );
         })()}
 
@@ -3241,18 +3238,20 @@ export default function App() {
           const node = nodeMap.get(nodeAttachModal);
           if (!node || !node.attachments?.length) return null;
           return (
-            <div
-              className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4"
-              onClick={() => setNodeAttachModal(null)}
+            <Modal
+              open
+              onClose={() => setNodeAttachModal(null)}
+              title={`Anexos de "${node.title}"`}
+              isDark={isDark}
+              size="md"
+              headerIcon={<span className="emoji text-lg">📎</span>}
+              footer={
+                <button onClick={() => setNodeAttachModal(null)} className={`rounded-xl border px-4 py-2 text-sm ${btn}`}>
+                  Fechar
+                </button>
+              }
             >
-              <div
-                role="dialog"
-                aria-modal="true"
-                onClick={(ev) => ev.stopPropagation()}
-                className={`w-full max-w-md rounded-3xl border p-6 shadow-2xl ${isDark ? "border-white/10 bg-[#0e111d]" : "border-black/10 bg-white"}`}
-              >
-                <h3 className="text-xl font-semibold">📎 Anexos de "{node.title}"</h3>
-                <div className="mt-4 space-y-2 max-h-96 overflow-y-auto custom-scroll">
+                <div className="space-y-2">
                   {ATTACH_TYPES.map((cat) => {
                     const items = node.attachments!.filter((a) => a.type === cat.type);
                     if (items.length === 0) return null;
@@ -3299,79 +3298,67 @@ export default function App() {
                     );
                   })}
                 </div>
-                <div className="flex justify-end mt-5">
-                  <button
-                    onClick={() => setNodeAttachModal(null)}
-                    className={`rounded-xl border px-4 py-2 text-sm ${btn}`}
-                  >
-                    Fechar
-                  </button>
-                </div>
-              </div>
-            </div>
+            </Modal>
           );
         })()}
 
       {/* ─── NOTES MODAL ────────────────────────────── */}
       {showNotesModal && selected && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-md p-4"
-          onClick={() => {
+        <Modal
+          open
+          onClose={() => {
             setShowNotesModal(false);
             setNotesEditMode(false);
           }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            onClick={(ev) => ev.stopPropagation()}
-            className={`w-full max-w-lg rounded-3xl border shadow-2xl flex flex-col ${isDark ? "border-white/10 bg-[#0c0f1a]" : "border-black/8 bg-white"}`}
-            style={{ maxHeight: "80vh" }}
-          >
-            {/* Header */}
+          title="Nota"
+          description={selected.title}
+          isDark={isDark}
+          size="lg"
+          headerIcon={
             <div
-              className={`flex items-center gap-3 px-5 py-4 border-b ${isDark ? "border-white/8" : "border-black/8"}`}
+              className={`h-9 w-9 shrink-0 rounded-xl ${iconBg(selected.tone, isDark)} flex items-center justify-center text-base shadow`}
             >
-              <div
-                className={`h-9 w-9 shrink-0 rounded-xl ${iconBg(selected.tone, isDark)} flex items-center justify-center text-base shadow`}
+              {selected.icon || "📝"}
+            </div>
+          }
+          headerExtra={
+            notesEditMode ? (
+              <button
+                onClick={() => setNotesEditMode(false)}
+                className="rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white px-3 py-1.5 text-xs font-medium transition shadow shadow-indigo-500/30"
               >
-                {selected.icon || "📝"}
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className={`text-xs font-medium truncate ${isDark ? "text-slate-400" : "text-slate-500"}`}>Nota</p>
-                <h3 className="text-sm font-semibold truncate">{selected.title}</h3>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                {notesEditMode ? (
+                ✓ Concluir
+              </button>
+            ) : (
+              <button
+                onClick={() => setNotesEditMode(true)}
+                className={`rounded-xl border px-3 py-1.5 text-xs font-medium transition ${btn}`}
+              >
+                ✎ Editar
+              </button>
+            )
+          }
+          footer={
+            (notesEditMode || selected.markdown) && (
+              <>
+                <span className={`mr-auto text-xs ${isDark ? "text-slate-600" : "text-slate-400"}`}>
+                  {(selected.markdown || "").length} caracteres
+                </span>
+                {selected.markdown && !notesEditMode && (
                   <button
-                    onClick={() => setNotesEditMode(false)}
-                    className="rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white px-3 py-1.5 text-xs font-medium transition shadow shadow-indigo-500/30"
+                    onClick={() => {
+                      updateNodeFn(selected.id, { markdown: "" });
+                    }}
+                    className={`text-xs ${isDark ? "text-slate-600 hover:text-red-400" : "text-slate-400 hover:text-red-500"} transition`}
                   >
-                    ✓ Concluir
-                  </button>
-                ) : (
-                  <button
-                    onClick={() => setNotesEditMode(true)}
-                    className={`rounded-xl border px-3 py-1.5 text-xs font-medium transition ${btn}`}
-                  >
-                    ✎ Editar
+                    Limpar nota
                   </button>
                 )}
-                <button
-                  onClick={() => {
-                    setShowNotesModal(false);
-                    setNotesEditMode(false);
-                  }}
-                  className={`rounded-xl border w-8 h-8 flex items-center justify-center text-sm transition ${btn}`}
-                  title="Fechar"
-                >
-                  ×
-                </button>
-              </div>
-            </div>
-
-            {/* Body */}
-            <div className="flex-1 min-h-0 overflow-y-auto custom-scroll">
+              </>
+            )
+          }
+          bodyClassName=""
+        >
               {notesEditMode ? (
                 <textarea
                   autoFocus
@@ -3404,30 +3391,7 @@ export default function App() {
                   </button>
                 </div>
               )}
-            </div>
-
-            {/* Footer — character count */}
-            {(notesEditMode || selected.markdown) && (
-              <div
-                className={`px-5 py-2.5 border-t flex items-center justify-between ${isDark ? "border-white/8" : "border-black/8"}`}
-              >
-                <span className={`text-xs ${isDark ? "text-slate-600" : "text-slate-400"}`}>
-                  {(selected.markdown || "").length} caracteres
-                </span>
-                {selected.markdown && !notesEditMode && (
-                  <button
-                    onClick={() => {
-                      updateNodeFn(selected.id, { markdown: "" });
-                    }}
-                    className={`text-xs ${isDark ? "text-slate-600 hover:text-red-400" : "text-slate-400 hover:text-red-500"} transition`}
-                  >
-                    Limpar nota
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
+        </Modal>
       )}
 
       {/* ─── CHECKLIST MODAL ────────────────────────── */}
@@ -3465,39 +3429,37 @@ export default function App() {
           }
 
           return (
-            <div
-              className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-md p-4"
-              onClick={() => setShowChecklistModal(false)}
-            >
-              <div
-                role="dialog"
-                aria-modal="true"
-                onClick={(ev) => ev.stopPropagation()}
-                className={`w-full max-w-md rounded-3xl border shadow-2xl flex flex-col ${isDark ? "border-white/10 bg-[#0c0f1a]" : "border-black/8 bg-white"}`}
-                style={{ maxHeight: "82vh" }}
-              >
-                {/* Header */}
+            <Modal
+              open
+              onClose={() => setShowChecklistModal(false)}
+              title="Checklist"
+              description={clNode.title}
+              isDark={isDark}
+              size="md"
+              headerIcon={
                 <div
-                  className={`flex items-center gap-3 px-5 py-4 border-b ${isDark ? "border-white/8" : "border-black/8"}`}
+                  className={`h-9 w-9 shrink-0 rounded-xl ${iconBg(clNode.tone, isDark)} flex items-center justify-center text-base shadow`}
                 >
-                  <div
-                    className={`h-9 w-9 shrink-0 rounded-xl ${iconBg(clNode.tone, isDark)} flex items-center justify-center text-base shadow`}
-                  >
-                    {clNode.icon || "☑"}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className={`text-[11px] font-medium ${isDark ? "text-slate-500" : "text-slate-400"}`}>
-                      Checklist
-                    </p>
-                    <h3 className="text-sm font-semibold truncate">{clNode.title}</h3>
-                  </div>
-                  <button
-                    onClick={() => setShowChecklistModal(false)}
-                    className={`rounded-xl border w-8 h-8 flex items-center justify-center text-sm transition ${btn}`}
-                  >
-                    ×
-                  </button>
+                  {clNode.icon || "☑"}
                 </div>
+              }
+              footer={
+                done > 0 && (
+                  <>
+                    <span className={`mr-auto text-[11px] ${isDark ? "text-slate-600" : "text-slate-400"}`}>
+                      {done} item{done !== 1 ? "s" : ""} concluído{done !== 1 ? "s" : ""}
+                    </span>
+                    <button
+                      onClick={clearDone}
+                      className={`text-[11px] transition ${isDark ? "text-slate-600 hover:text-rose-400" : "text-slate-400 hover:text-rose-500"}`}
+                    >
+                      Limpar concluídos
+                    </button>
+                  </>
+                )
+              }
+              bodyClassName=""
+            >
 
                 {/* Progress bar */}
                 {list.length > 0 && (
@@ -3589,107 +3551,66 @@ export default function App() {
                     </button>
                   </form>
                 </div>
-
-                {/* Footer */}
-                {done > 0 && (
-                  <div
-                    className={`px-5 py-2.5 border-t flex items-center justify-between ${isDark ? "border-white/8" : "border-black/8"}`}
-                  >
-                    <span className={`text-[11px] ${isDark ? "text-slate-600" : "text-slate-400"}`}>
-                      {done} item{done !== 1 ? "s" : ""} concluído{done !== 1 ? "s" : ""}
-                    </span>
-                    <button
-                      onClick={clearDone}
-                      className={`text-[11px] transition ${isDark ? "text-slate-600 hover:text-rose-400" : "text-slate-400 hover:text-rose-500"}`}
-                    >
-                      Limpar concluídos
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
+            </Modal>
           );
         })()}
 
       {/* ─── LAYOUT MODAL ───────────────────────────── */}
-      {showLayoutModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
-          onClick={() => setShowLayoutModal(false)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            onClick={(ev) => ev.stopPropagation()}
-            className={`w-full max-w-3xl rounded-3xl border shadow-2xl overflow-hidden ${isDark ? "border-white/10 bg-[#0a0c18]" : "border-black/10 bg-white"}`}
-          >
-            {/* Header */}
-            <div
-              className={`flex items-center justify-between px-6 py-5 border-b ${isDark ? "border-white/10" : "border-black/10"}`}
+      <Modal
+        open={showLayoutModal}
+        onClose={() => setShowLayoutModal(false)}
+        title="Organizar layout"
+        description={`Escolha um modelo para reorganizar os ${map.nodes.length} nós automaticamente`}
+        isDark={isDark}
+        size="3xl"
+        headerIcon={<Icon name="sparkles" size={18} className="mt-0.5 shrink-0 text-indigo-400" />}
+        footer={
+          <p className={`mr-auto text-xs ${isDark ? "text-slate-500" : "text-slate-400"}`}>
+            Modelo atual do mapa:{" "}
+            <span className="font-semibold text-indigo-400">{templateLabel(map.template)}</span>
+            {activePreset ? <> · organizado como {activePreset.label}</> : null}
+          </p>
+        }
+      >
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          {PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              onClick={() => applyPreset(preset.id)}
+              className={`group rounded-2xl border p-3 text-left transition-all hover:border-indigo-400/60 hover:scale-[1.02] active:scale-[0.98] ${isDark ? "border-white/10 bg-white/[.03] hover:bg-indigo-500/8" : "border-black/10 bg-slate-50 hover:bg-indigo-50"}`}
             >
-              <div>
-                <h3 className="text-xl font-bold">🪄 Organizar layout</h3>
-                <p className={`text-sm mt-0.5 ${isDark ? "text-slate-400" : "text-slate-500"}`}>
-                  Escolha um modelo para reorganizar os {map.nodes.length} nós automaticamente
-                </p>
-              </div>
-              <button
-                onClick={() => setShowLayoutModal(false)}
-                className={`rounded-xl border px-3 py-1.5 text-xs ${btn}`}
+              <div
+                className={`${isDark ? "text-indigo-300/70 group-hover:text-indigo-300" : "text-indigo-600/70 group-hover:text-indigo-600"} transition-colors`}
               >
-                Fechar
-              </button>
-            </div>
-
-            <div className="p-6 grid grid-cols-2 gap-3 md:grid-cols-4">
-              {PRESETS.map((preset) => (
-                <button
-                  key={preset.id}
-                  onClick={() => applyPreset(preset.id)}
-                  className={`group rounded-2xl border p-3 text-left transition-all hover:border-indigo-400/60 hover:scale-[1.02] active:scale-[0.98] ${isDark ? "border-white/10 bg-white/[.03] hover:bg-indigo-500/8" : "border-black/10 bg-slate-50 hover:bg-indigo-50"}`}
-                >
-                  <div
-                    className={`${isDark ? "text-indigo-300/70 group-hover:text-indigo-300" : "text-indigo-600/70 group-hover:text-indigo-600"} transition-colors`}
-                  >
-                    <PresetPreview preset={preset} />
-                  </div>
-                  <div className="mt-2 flex items-center gap-1.5">
-                    <span className="text-base">{preset.icon}</span>
-                    <span className="text-sm font-semibold">{preset.label}</span>
-                  </div>
-                  <p className={`text-[11px] mt-1 leading-snug ${isDark ? "text-slate-400" : "text-slate-500"}`}>
-                    {preset.desc}
-                  </p>
-                </button>
-              ))}
-            </div>
-
-            {/* Status: o card aplica na hora, então o rodapé só informa o estado */}
-            <div className={`px-6 py-3 border-t ${isDark ? "border-white/8" : "border-black/8"}`}>
-              <p className={`text-xs ${isDark ? "text-slate-500" : "text-slate-400"}`}>
-                Modelo atual do mapa: <span className="font-semibold text-indigo-400">{map.template}</span>
-                {activePreset ? <> · organizado como {activePreset.label}</> : null}
+                <PresetPreview preset={preset} />
+              </div>
+              <div className="mt-2 flex items-center gap-1.5">
+                <span className="text-base">{preset.icon}</span>
+                <span className="text-sm font-semibold">{preset.label}</span>
+              </div>
+              <p className={`text-[11px] mt-1 leading-snug ${isDark ? "text-slate-400" : "text-slate-500"}`}>
+                {preset.desc}
               </p>
-            </div>
-          </div>
+            </button>
+          ))}
         </div>
-      )}
+      </Modal>
 
       {/* ─── BACKGROUND PANEL ───────────────────────── */}
-      {showBgPanel && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
-          onClick={() => setShowBgPanel(false)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            onClick={(ev) => ev.stopPropagation()}
-            className={`w-full max-w-3xl rounded-3xl border shadow-2xl overflow-hidden ${isDark ? "border-white/10 bg-[#0a0c18]" : "border-black/10 bg-white"}`}
-          >
-            {/* Header with live preview strip */}
+      <Modal
+        open={showBgPanel}
+        onClose={() => setShowBgPanel(false)}
+        title="Pano de fundo"
+        description="Escolha um tema visual para o seu canvas"
+        isDark={isDark}
+        size="3xl"
+        headerIcon={<Icon name="palette" size={18} className="mt-0.5 shrink-0 text-indigo-400" />}
+        bodyClassName="overflow-y-auto custom-scroll"
+      >
+            {/* Live preview strip */}
             <div
-              className="h-24 relative overflow-hidden"
+              className="relative h-24 shrink-0 overflow-hidden"
+              aria-hidden="true"
               style={{
                 backgroundColor: isDark ? background.baseDark : background.baseLight,
                 backgroundImage:
@@ -3707,18 +3628,6 @@ export default function App() {
                   }}
                 />
               )}
-              <div className="absolute inset-0 flex items-center px-6">
-                <div>
-                  <h3 className="text-xl font-bold text-white drop-shadow-lg">🎨 Pano de fundo</h3>
-                  <p className="text-sm text-white/70">Escolha um tema visual para o seu canvas</p>
-                </div>
-                <button
-                  onClick={() => setShowBgPanel(false)}
-                  className="ml-auto rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 px-3 py-1.5 text-xs text-white/80 backdrop-blur-sm transition"
-                >
-                  Fechar
-                </button>
-              </div>
             </div>
 
             <div className="p-6">
@@ -3860,9 +3769,20 @@ export default function App() {
                 </div>
               </div>
             </div>
-          </div>
-        </div>
-      )}
+      </Modal>
+
+      {/* ─── CONFIRMAÇÃO / AVISOS ───────────────────── */}
+      <ConfirmDialog
+        open={!!confirmRequest}
+        title={confirmRequest?.title ?? ""}
+        message={confirmRequest?.message ?? ""}
+        isDark={isDark}
+        confirmLabel={confirmRequest?.confirmLabel}
+        danger={confirmRequest?.danger}
+        onConfirm={() => resolveConfirm(true)}
+        onCancel={() => resolveConfirm(false)}
+      />
+      <ToastViewport isDark={isDark} />
 
       <CloseFailureDialog
         open={closeDialogOpen}

@@ -5,7 +5,8 @@ export interface AttachmentOpenRuntime {
   workspace: Workspace;
   switchMap: (mapId: string) => void;
   alert: (message: string) => void;
-  confirm: (message: string) => boolean;
+  /** Pode ser assíncrono: a interface usa o diálogo próprio do app. */
+  confirm: (message: string) => boolean | Promise<boolean>;
   tauri?: unknown;
   openBrowserUrl: (url: string) => void;
 }
@@ -84,9 +85,9 @@ export async function openAttachment(att: Attachment, runtime: AttachmentOpenRun
     const allowed = allowedByType[att.type];
     if (allowed.length && extension && !allowed.includes(extension)) {
       if (
-        !runtime.confirm(
+        !(await runtime.confirm(
           `Atenção: arquivo "${extension}" não corresponde ao tipo declarado "${att.type}". Tentar abrir mesmo assim?`,
-        )
+        ))
       )
         return;
     }
