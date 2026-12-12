@@ -101,6 +101,7 @@ import { AttachmentInsertDialog, NodeAttachmentsDialog } from "./components/Atta
 import { NodeView, type NodeActions } from "./components/NodeView";
 import { NodeToolbar } from "./components/NodeToolbar";
 import { OutlineView } from "./components/OutlineView";
+import { PresentationView } from "./components/PresentationView";
 import { Inspector } from "./components/Inspector";
 import { Sidebar } from "./components/Sidebar";
 import { RecoveryDialog } from "./components/RecoveryDialog";
@@ -157,6 +158,7 @@ const SHORTCUTS: { keys: string; action: string }[] = [
   { keys: "Ctrl+/", action: "Mostrar/ocultar atalhos" },
   { keys: "Ctrl+Shift+E", action: "Alternar mapa / estrutura" },
   { keys: "Ctrl+.", action: "Modo foco (sair com Esc)" },
+  { keys: "Ctrl+Shift+A", action: "Apresentar o mapa" },
   { keys: "F", action: "Ajustar o mapa à tela" },
 ];
 
@@ -363,6 +365,7 @@ export default function App() {
   // Trocar de mapa volta ao canvas: a estrutura lida é sempre a do mapa aberto.
   useEffect(() => {
     setView("map");
+    setPresenting(false);
   }, [map.id]);
 
   // Drag / connect
@@ -389,6 +392,8 @@ export default function App() {
   // Modo foco: só o mapa (ou a estrutura) na tela, sem cabeçalho, painel e
   // inspetor. Também é preferência de sessão e sai com Esc.
   const [focusMode, setFocusMode] = useState(false);
+  // Apresentação nó a nó (Ctrl+Shift+A). Camada de leitura, não altera o mapa.
+  const [presenting, setPresenting] = useState(false);
 
   // UI states
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -1525,6 +1530,20 @@ export default function App() {
     setView(next);
   }
 
+  // Apresentação começa no nó selecionado (ou na raiz). Mapa vazio avisa em vez
+  // de abrir uma tela sem conteúdo.
+  function openPresentation() {
+    if (map.nodes.length === 0) {
+      toastInfo("Este mapa não tem tópicos para apresentar.");
+      return;
+    }
+    setEditId(null);
+    setCtx(null);
+    setSearchOpen(false);
+    setInspectorOpen(false);
+    setPresenting(true);
+  }
+
   // Cada operação é pura (src/core/outline.ts) e passa pelo histórico: Ctrl+Z
   // desfaz Tab, Shift+Tab e a troca de ordem, como qualquer edição do canvas.
   function outlineStructure(operation: (current: MMap) => MMap | null) {
@@ -1565,7 +1584,8 @@ export default function App() {
     shortcutsOpen ||
     !!attachModal ||
     !!nodeAttachModal ||
-    !!confirmRequest;
+    !!confirmRequest ||
+    presenting;
   const keyHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {});
   useEffect(() => {
     keyHandlerRef.current = (e: KeyboardEvent) => {
@@ -1583,6 +1603,10 @@ export default function App() {
       )
         return;
 
+      // A apresentação cuida das próprias teclas (setas, Esc, Home/End); nenhum
+      // atalho do canvas age por trás dela.
+      if (presenting) return;
+
       // O painel de atalhos precisa funcionar como alternador mesmo aberto.
       if ((e.ctrlKey || e.metaKey) && e.key === "/") {
         e.preventDefault();
@@ -1590,6 +1614,13 @@ export default function App() {
         return;
       }
       if (modalOpenRef.current) return;
+
+      // Apresentação nó a nó, a partir do nó selecionado.
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "a") {
+        e.preventDefault();
+        openPresentation();
+        return;
+      }
 
       // Modo foco: alterna nas duas visões e não toca no mapa.
       if ((e.ctrlKey || e.metaKey) && e.key === ".") {
@@ -2187,6 +2218,16 @@ export default function App() {
                 >
                   <Icon name="focus" size={14} />
                   Foco
+                </button>
+                <button
+                  onClick={openPresentation}
+                  disabled={map.nodes.length === 0}
+                  className={`hidden md:flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs disabled:opacity-30 ${btn}`}
+                  title="Apresentar (Ctrl+Shift+A)"
+                  aria-label="Apresentar"
+                >
+                  <Icon name="play" size={14} />
+                  Apresentar
                 </button>
                 {/* Alternador Mapa / Estrutura (Ctrl+Shift+E) */}
                 <div
@@ -3759,6 +3800,15 @@ export default function App() {
         onConfirm={() => resolveConfirm(true)}
         onCancel={() => resolveConfirm(false)}
       />
+      {/* ─── APRESENTAÇÃO NÓ A NÓ ───────────────────── */}
+      {presenting && (
+        <PresentationView
+          map={map}
+          isDark={isDark}
+          startId={selected?.id ?? null}
+          onClose={() => setPresenting(false)}
+        />
+      )}
       <ToastViewport isDark={isDark} />
 
       <CloseFailureDialog
