@@ -40,6 +40,15 @@ describe("attachment actions", () => {
     expect((runtime.tauri as any).opener.openUrl).not.toHaveBeenCalled();
   });
 
+  it("opens a path pasted with Windows quotes without them", async () => {
+    const { runtime } = setup();
+    await openAttachment(attachment("url", '"C:\\Users\\Ana\\Desktop\\APANEXOS\\IDEIAS DE SAAS.docx"'), runtime);
+    expect((runtime.tauri as any).opener.openPath).toHaveBeenCalledWith(
+      "C:\\Users\\Ana\\Desktop\\APANEXOS\\IDEIAS DE SAAS.docx",
+    );
+    expect(runtime.alert).not.toHaveBeenCalled();
+  });
+
   it("rejects a non-HTTP scheme without calling the opener", async () => {
     const { runtime } = setup();
     await openAttachment(attachment("url", "javascript:alert(1)"), runtime);

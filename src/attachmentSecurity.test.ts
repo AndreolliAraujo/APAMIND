@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { normalizeSchemeLessWebAddress, validateAttachmentTarget } from "./attachmentSecurity";
+import {
+  normalizeAttachmentInput,
+  normalizeSchemeLessWebAddress,
+  validateAttachmentTarget,
+} from "./attachmentSecurity";
 
 describe("validateAttachmentTarget", () => {
   it.each([
@@ -85,4 +89,47 @@ describe("validateAttachmentTarget", () => {
   ])("rejects relative and network paths: %s", (value) =>
     expect(validateAttachmentTarget(value, false).kind).toBe("invalid"),
   );
+});
+
+describe("normalizeAttachmentInput", () => {
+  it.each([
+    ['"C:\\Users\\Ana\\a.docx"', "C:\\Users\\Ana\\a.docx"],
+    ["'C:\\Users\\Ana\\a.docx'", "C:\\Users\\Ana\\a.docx"],
+    ["\u201CC:\\Users\\Ana\\a.docx\u201D", "C:\\Users\\Ana\\a.docx"],
+    ["  C:\\Users\\Ana\\a.docx  ", "C:\\Users\\Ana\\a.docx"],
+    ['""C:\\Users\\Ana\\a.docx""', "C:\\Users\\Ana\\a.docx"],
+  ])("remove aspas e espaços de envolvimento: %s", (input, expected) => {
+    expect(normalizeAttachmentInput(input)).toBe(expected);
+  });
+
+  it("não altera aspas internas nem caminhos sem envolvimento", () => {
+    expect(normalizeAttachmentInput("C:\\Users\\Ana\\d'arq.docx")).toBe("C:\\Users\\Ana\\d'arq.docx");
+    expect(normalizeAttachmentInput("C:\\Users\\Ana\\a.docx")).toBe("C:\\Users\\Ana\\a.docx");
+  });
+});
+
+describe("caminhos colados com aspas (Copiar como caminho do Windows)", () => {
+  it("abre o caminho absoluto mesmo entre aspas", () => {
+    for (const input of [
+      '"C:\\Users\\Ana\\Documents\\relatorio.docx"',
+      "'C:\\Users\\Ana\\Documents\\relatorio.docx'",
+      "\u201CC:\\Users\\Ana\\Documents\\relatorio.docx\u201D",
+    ])
+      expect(validateAttachmentTarget(input, true)).toEqual({
+        kind: "path",
+        value: "C:\\Users\\Ana\\Documents\\relatorio.docx",
+      });
+  });
+
+  it("continua recusando relativo, executável e rede entre aspas", () => {
+    expect(validateAttachmentTarget('"relatorio.docx"', true).kind).toBe("invalid");
+    expect(validateAttachmentTarget('"C:\\Users\\Ana\\payload.exe"', true).kind).toBe("invalid");
+    expect(validateAttachmentTarget('"\\\\servidor\\share\\a.docx"', true).kind).toBe("invalid");
+  });
+
+  it("explica o formato esperado quando o caminho não é absoluto", () => {
+    const result = validateAttachmentTarget("Documents\\relatorio.docx", false);
+    expect(result.kind).toBe("invalid");
+    expect(result.kind === "invalid" && result.reason).toContain("precisa ser absoluto");
+  });
 });

@@ -53,7 +53,7 @@ import {
 import { importFile } from "./storage/import";
 import { createCloseGuard, type CloseFailureStage, type CloseGuard } from "./closeGuard";
 import { createCloseProtectionController, isWebDevelopmentMode, type CloseProtectionStatus } from "./closeProtection";
-import { normalizeSchemeLessWebAddress } from "./attachmentSecurity";
+import { normalizeAttachmentInput, normalizeSchemeLessWebAddress } from "./attachmentSecurity";
 import { openAttachment } from "./attachmentActions";
 import {
   addNodeToMap,
@@ -824,7 +824,11 @@ export default function App() {
 
   function confirmAttach(path: string, name: string) {
     if (!attachModal) return;
-    const storedPath = attachModal.type === "url" ? (normalizeSchemeLessWebAddress(path) ?? path) : path;
+    // Remove aspas de envolvimento antes de gravar, para que o anexo já fique
+    // utilizável (o validador também normaliza, cobrindo dados antigos).
+    const normalized = normalizeAttachmentInput(path);
+    const storedPath =
+      attachModal.type === "url" ? (normalizeSchemeLessWebAddress(normalized) ?? normalized) : normalized;
     const existing = nodeMap.get(attachModal.nodeId)?.attachments ?? [];
     if (existing.some((item) => normalizeReferenceKey(item.path) === normalizeReferenceKey(storedPath))) {
       window.alert("Este destino já está anexado a este nó.");

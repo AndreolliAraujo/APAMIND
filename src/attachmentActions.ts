@@ -1,5 +1,5 @@
 import type { Attachment, Workspace } from "./core/model";
-import { validateAttachmentTarget } from "./attachmentSecurity";
+import { normalizeAttachmentInput, validateAttachmentTarget } from "./attachmentSecurity";
 
 export interface AttachmentOpenRuntime {
   workspace: Workspace;
@@ -34,8 +34,11 @@ export async function openAttachment(att: Attachment, runtime: AttachmentOpenRun
 
   // Extensões bloqueadas e validação de esquema/caminho ficam em um único
   // lugar (attachmentSecurity.validateAttachmentTarget) para não divergirem.
-  const extension = raw.split(/[?#]/)[0].split(/[/\\]/).pop()?.toLowerCase() ?? "";
-  const target = validateAttachmentTarget(raw, att.type === "url");
+  // A extensão usa o texto normalizado para que `"C:\a\b.docx"` (aspas do
+  // "Copiar como caminho") ainda seja comparado como `.docx`.
+  const normalized = normalizeAttachmentInput(raw);
+  const extension = normalized.split(/[?#]/)[0].split(/[/\\]/).pop()?.toLowerCase() ?? "";
+  const target = validateAttachmentTarget(normalized, att.type === "url");
   if (target.kind === "invalid") {
     runtime.alert(`Abertura bloqueada: ${target.reason}`);
     return;
