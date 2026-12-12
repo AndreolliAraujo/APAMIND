@@ -131,6 +131,20 @@ describe("App: edição por teclado", () => {
     const dialog = await screen.findByRole("dialog", { name: "Atalhos" });
     expect(within(dialog).getByText("Criar nó filho e editar")).toBeTruthy();
   });
+
+  it("Enter em um botão da barra pertence ao botão, não ao canvas", async () => {
+    render(<App />);
+    await screen.findByTestId("canvas");
+    const before = nodeButtons().length;
+
+    // Com o foco em um botão da barra, Enter não pode criar um nó irmão.
+    const organize = screen.getByRole("button", { name: /Organizar/ });
+    organize.focus();
+    fireEvent.keyDown(organize, { key: "Enter" });
+    fireEvent.keyDown(organize, { key: "Tab" });
+
+    expect(nodeButtons()).toHaveLength(before);
+  });
 });
 
 describe("App: geometria das conexões", () => {

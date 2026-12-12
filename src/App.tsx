@@ -1281,8 +1281,19 @@ export default function App() {
   const keyHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {});
   useEffect(() => {
     keyHandlerRef.current = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement).tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      const target = e.target as HTMLElement;
+      const tag = target.tagName;
+      // Componentes interativos (botões, campos, links) têm prioridade: Enter e
+      // Tab ali pertencem ao controle, não ao canvas.
+      if (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "BUTTON" ||
+        tag === "SELECT" ||
+        tag === "A" ||
+        target.isContentEditable
+      )
+        return;
 
       // O painel de atalhos precisa funcionar como alternador mesmo aberto.
       if ((e.ctrlKey || e.metaKey) && e.key === "/") {
