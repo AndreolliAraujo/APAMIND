@@ -9,8 +9,9 @@ novo); mapas existentes abrem e salvam exatamente como antes.
 
 - **Seletor do sistema (desktop)**: o diálogo de anexo ganhou "Escolher…", que abre o seletor nativo
   de arquivos já filtrado pelo tipo (imagem, PDF, vídeo, áudio, documento, planilha). O caminho, o
-  nome e o tipo do anexo são preenchidos a partir do arquivo escolhido; URL digitada ou colada
-  mantém o tipo escolhido.
+  tipo e o nome do anexo são preenchidos a partir do arquivo escolhido — trocar de arquivo troca o
+  nome junto, e só um nome digitado à mão é preservado. URL digitada ou colada mantém o tipo
+  escolhido.
 - **Arrastar-e-soltar**: soltar arquivos sobre um cartão anexa ao nó (vários de uma vez, com
   duplicados ignorados); com o diálogo de anexo aberto, o arquivo preenche os campos dele. No
   desktop os caminhos vêm do evento nativo da janela; no navegador, onde o caminho não existe, a
@@ -40,7 +41,7 @@ novo); mapas existentes abrem e salvam exatamente como antes.
   Sem Tauri, cada função devolve um caminho alternativo — nada quebra no navegador.
 - **Permissões**: plugin `dialog` apenas com `allow-open`/`allow-save`; `fs:allow-write-file`
   restrito a quatro pastas pessoais; protocolo de asset no mesmo escopo. Justificativa no README.
-- 293 testes verdes (41 novos), incluindo os de permissão que travam esse escopo.
+- 294 testes verdes (42 novos), incluindo os de permissão que travam esse escopo.
 
 ## 0.9.2 — 2026-12-12
 

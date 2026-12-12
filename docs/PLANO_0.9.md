@@ -212,14 +212,17 @@ espaço em disco e limpeza de órfãos. Só entra se o uso real mostrar necessid
   renderiza PDF dentro de frame de forma confiável. A lista de anexos mostra o ícone do tipo e o
   botão "Abrir" entrega o arquivo ao visualizador do sistema. Ficou registrado como corte, não como
   pendência.
-- **Verificação**: 293 testes verdes (41 novos: `nativeFiles`, `attachmentPaths`, `Inspector`,
-  `Sidebar`, `AttachmentDialogs` e dois fluxos de anexo no `App`). `securityConfig.test.ts` agora
+- **Verificação**: 294 testes verdes (42 novos: `nativeFiles`, `attachmentPaths`, `Inspector`,
+  `Sidebar`, `AttachmentDialogs` e três fluxos de anexo no `App`). `securityConfig.test.ts` agora
   trava o escopo novo (diálogo sem `default`, gravação só nas quatro pastas, asset só em `img-src`).
-  `cargo check` validou a configuração e as permissões; layout dos diálogos conferido por print no
-  navegador.
+  `cargo check` validou a configuração e as permissões. No navegador, com um Tauri falso, conferiu-se
+  o contrato real dos comandos (`plugin:dialog|open` e `plugin:dialog|save` com o payload esperado),
+  o preenchimento de caminho/tipo/nome, o aviso de pasta fora do escopo e o recado do `Toast` quando
+  a gravação falha. Duas correções nasceram dessa conferência: o nome do anexo não acompanhava um
+  segundo arquivo escolhido, e arrastar arquivo no navegador fazia o WebView sair do app.
 - **Instalador da 0.9.3** (não assinado): `src-tauri/target/release/bundle/nsis/APAMIND_0.9.3_x64-setup.exe`,
-  2.510.378 bytes, SHA-256 `1C31A72B4C40559624D5A3F1F2F1094BC1B24521C66D7482A86883A43F2E688B`.
-  Cresceu ~116 KB sobre a 0.9.2 por causa do plugin de diálogo (`rfd`) e do `protocol-asset`.
+  2.517.426 bytes, SHA-256 `907E2F604F7371ECCFD4BCDD611967652F3494A58EE7FDF0F33B47C6E629471A`.
+  Cresceu ~123 KB sobre a 0.9.2 por causa do plugin de diálogo (`rfd`) e do `protocol-asset`.
 - Branch `feat/0.9.3` publicada (empilhada na `feat/0.9.2`); PR a abrir em
   `https://github.com/AndreolliAraujo/APAMIND/pull/new/feat/0.9.3`.
 - Próxima: **0.9.4 (C — ler e apresentar)**.

@@ -926,6 +926,7 @@ export default function App() {
     setAttachPath("");
     setAttachName("");
     setAttachOutsideScope(false);
+    attachNameTouchedRef.current = false;
     setAttachModal({ nodeId, type });
   }
 
@@ -987,6 +988,8 @@ export default function App() {
   const [attachName, setAttachName] = useState("");
   // Aviso antecipado: o arquivo escolhido está fora das pastas que o app abre.
   const [attachOutsideScope, setAttachOutsideScope] = useState(false);
+  // O nome só é sobrescrito pelo arquivo escolhido enquanto o usuário não digitar o seu.
+  const attachNameTouchedRef = useRef(false);
 
   // ── Anexos: caminho, arrastar-e-soltar e "salvar como" ──
   const desktopApp = isDesktopApp();
@@ -997,7 +1000,9 @@ export default function App() {
     const value = picked.trim();
     if (!value) return;
     setAttachPath(value);
-    setAttachName((current) => current || baseName(value));
+    // Trocar de arquivo precisa trocar o nome junto; só um nome digitado à mão
+    // pelo usuário é preservado.
+    if (!attachNameTouchedRef.current) setAttachName(baseName(value));
     const inferred = inferAttachType(value);
     // Endereço web mantém o tipo escolhido: abrir URL e abrir arquivo são
     // caminhos diferentes no `openAttachment`.
@@ -3079,7 +3084,10 @@ export default function App() {
             setAttachPath(value);
             setAttachOutsideScope(false);
           }}
-          onNameChange={setAttachName}
+          onNameChange={(value) => {
+            attachNameTouchedRef.current = true;
+            setAttachName(value);
+          }}
           onPickFile={() => void pickAttachFile()}
           onDropFiles={handleAttachFiles}
           onConfirm={confirmAttach}

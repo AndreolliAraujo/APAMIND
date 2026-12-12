@@ -351,6 +351,38 @@ describe("App: anexos sem digitar caminho", () => {
 
     await screen.findByText(/navegador não informa o caminho/);
   });
+
+  it("o seletor do sistema preenche caminho, tipo e nome de cada arquivo escolhido", async () => {
+    render(<App />);
+    await screen.findByTestId("canvas");
+
+    // Tauri entra depois do boot: o app relê o global a cada render, e nada do
+    // carregamento/gravação do workspace depende dele neste teste.
+    const invoke = vi
+      .fn()
+      .mockResolvedValueOnce("C:\\Users\\Ana\\Pictures\\praia.jpg")
+      .mockResolvedValueOnce("D:\\projetos\\contrato.pdf");
+    (window as { __TAURI__?: unknown }).__TAURI__ = { core: { invoke } };
+
+    fireEvent.click(nodeButtons()[0]);
+    fireEvent.keyDown(window, { key: "l", ctrlKey: true });
+
+    const dialog = await screen.findByRole("dialog", { name: "Inserir URL" });
+    fireEvent.click(await within(dialog).findByRole("button", { name: /Escolher/ }));
+
+    await waitFor(() => expect(within(dialog).getByDisplayValue("C:\\Users\\Ana\\Pictures\\praia.jpg")).toBeTruthy());
+    expect(within(dialog).getByDisplayValue("praia.jpg")).toBeTruthy();
+    // O tipo acompanhou a extensão escolhida.
+    expect(screen.getByRole("dialog", { name: "Inserir Imagem" })).toBeTruthy();
+
+    // Segunda escolha: o nome acompanha o novo arquivo (não fica o anterior).
+    fireEvent.click(within(dialog).getByRole("button", { name: /Escolher/ }));
+    await waitFor(() => expect(within(dialog).getByDisplayValue("D:\\projetos\\contrato.pdf")).toBeTruthy());
+    expect(within(dialog).getByDisplayValue("contrato.pdf")).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Inserir PDF" })).toBeTruthy();
+
+    delete (window as { __TAURI__?: unknown }).__TAURI__;
+  });
 });
 
 const BACKGROUND_DARK = {
