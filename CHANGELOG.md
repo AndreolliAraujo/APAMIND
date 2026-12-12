@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.9.0 — 2026-12-12
+
+Primeira entrega do plano 0.9: base visual (pacote D0) e edição por teclado (pacote A1).
+O formato do workspace não mudou; mapas existentes abrem normalmente.
+
+### Novidades
+
+- **Edição por teclado**, no padrão dos editores de mapa mental: `Tab` cria um nó filho já em
+  edição, `Enter` cria um irmão, `Shift+Tab` sobe para o pai, `F2` renomeia e `Esc` cancela.
+  Dentro do editor de título, `Tab` confirma e cria o filho seguinte, então é possível montar um
+  ramo inteiro sem tocar no mouse.
+- **Barra flutuante do nó selecionado** com seis ações: filho, irmão, nota, estilo, duplicar e
+  excluir. Ela some quando não há seleção e fica fora do caminho durante a edição.
+- **Painel de atalhos** em `Ctrl+/` (e botão na barra superior), com a lista completa de teclas.
+- **Ícones SVG próprios** no lugar dos emojis de interface (menu, desfazer/refazer, zoom, ajustar,
+  buscar, organizar, fundo, tema, painel). Emojis continuam valendo para o ícone do nó.
+- **Diálogos unificados**: todos os modais do editor passam por um único primitivo, com foco preso
+  dentro do diálogo, `Esc` para fechar e devolução do foco ao elemento de origem.
+- **Confirmações e avisos próprios** no lugar de `window.confirm` e `window.alert`: excluir mapa,
+  importar backup, abrir arquivo com extensão divergente e falhas de importação usam o diálogo ou o
+  aviso do app.
+- **Rótulos de modelos corrigidos** na interface ("Hierárquico", "Árvore", "Linha do tempo"). O valor
+  gravado no mapa continua o histórico, sem acento, para não invalidar dados.
+
+### Interno
+
+- `src/ui/tokens.ts` centraliza superfícies, campos, botões e diálogos; os mesmos valores estavam
+  repetidos em dezenas de pontos.
+- Novos componentes: `Modal`, `ConfirmDialog`, `AlertDialog`, `Toast`, `Icon`, `NodeView` e
+  `NodeToolbar`.
+- `NodeView` é memorizado e recebe um objeto de ações de identidade estável: digitar no título de um
+  nó deixa de re-renderizar todos os nós do mapa.
+- Nós filhos passam a nascer em posição determinística (à direita do pai, alternando acima e abaixo),
+  em vez de um ângulo aleatório.
+- `attachmentActions` aceita `confirm` assíncrono, para usar o diálogo do app sem bloquear a thread.
+- Testes novos para `Modal`, `Toast` e edição por teclado. Suíte com 237 testes.
+
 ## 0.8.0 — 2026-11-21
 
 Primeira versão com o template **Minimalista** e com os modelos de organização refeitos.

@@ -1,4 +1,4 @@
-# ApaMind 0.7.3
+# ApaMind 0.9.0
 
 Editor local de mapas mentais para Windows, macOS e Linux. O workspace fica no armazenamento
 local do aplicativo; links HTTP(S) abrem no navegador padrão e anexos locais são abertos pelo
@@ -85,7 +85,7 @@ neste ambiente o esbuild falha ao remover temporários na pasta padrão do Windo
 desktop, o instalador sai em `src-tauri\target\release\bundle\nsis\`. O primeiro build Rust pode
 levar vários minutos.
 
-A configuração do app está em `src-tauri/tauri.conf.json`: nome `APAMIND`, versão `0.7.3`,
+A configuração do app está em `src-tauri/tauri.conf.json`: nome `APAMIND`, versão `0.9.0`,
 identificador `com.apamind.desktop`. O direcionamento do bundle Windows fica em
 `src-tauri/tauri.windows.conf.json` (somente `nsis`, com `installMode: currentUser`), usando a
 configuração por plataforma do Tauri. Os instaladores são artefatos locais; este repositório não
@@ -117,8 +117,8 @@ são removidos ao desinstalar.
 src/
 ├── core/       domínio puro: modelo, templates, layout, geometria, validação, referências
 ├── storage/    workspace (fila de gravação), recuperação, import/ e export/
-├── ui/         tokens visuais (paletas, formas)
-├── components/ AppControls, RecoveryDialog, ErrorBoundary
+├── ui/         tokens visuais (paletas, formas, classes semânticas, rótulos)
+├── components/ Modal, ConfirmDialog, Toast, Icon, NodeView, NodeToolbar, AppControls, RecoveryDialog
 └── App.tsx     interface: canvas, inspetor, modais, atalhos
 ```
 
@@ -130,6 +130,8 @@ src/
 ## Funcionalidades
 
 - Mapas, nós, conexões, templates, layouts, desfazer/refazer, notas, Markdown e checklists.
+- Edição por teclado: `Tab` cria filho, `Enter` cria irmão, `Shift+Tab` vai ao pai, `F2` renomeia,
+  `Esc` cancela; barra flutuante de ações no nó selecionado e painel de atalhos em `Ctrl+/`.
 - Links HTTP(S), anexos e referências a outros mapas.
 - Importação: JSON, Markdown, FreeMind, XMind e OPML.
 - Exportação: JSON, Markdown, SVG, PNG, HTML e impressão.

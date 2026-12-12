@@ -61,7 +61,7 @@ describe("App: busca de nós", () => {
     render(<App />);
     await screen.findByTestId("canvas");
 
-    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    fireEvent.click(screen.getByRole("button", { name: "Buscar" }));
     const dialog = screen.getByRole("dialog", { name: "Busca de nós" });
     fireEvent.change(within(dialog).getByPlaceholderText("Buscar nos nós…"), {
       target: { value: "ob" },
@@ -72,6 +72,64 @@ describe("App: busca de nós", () => {
     // O popup some ao escolher o resultado e o canvas navega até o nó (zoom 120%).
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Busca de nós" })).toBeNull());
     expect(screen.getByTestId("zoom-level").textContent?.replace(/\D/g, "")).toBe("120");
+  });
+});
+
+describe("App: edição por teclado", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    delete (window as { __TAURI__?: unknown }).__TAURI__;
+    vi.restoreAllMocks();
+  });
+
+  it("Tab cria filho já em edição e Enter cria irmão", async () => {
+    render(<App />);
+    await screen.findByTestId("canvas");
+    const before = nodeButtons().length;
+
+    fireEvent.click(nodeButtons()[0]);
+    fireEvent.keyDown(window, { key: "Tab" });
+
+    await waitFor(() => expect(nodeButtons()).toHaveLength(before + 1));
+    // O nó novo abre em edição, com o texto selecionado.
+    const editor = document.activeElement as HTMLInputElement;
+    expect(editor.tagName).toBe("INPUT");
+    expect(editor.value).toBe("Nova ideia");
+
+    // Enter dentro do editor encerra a edição.
+    fireEvent.keyDown(editor, { key: "Enter" });
+    await waitFor(() => expect(screen.queryByDisplayValue("Nova ideia")).toBeNull());
+
+    // Enter com o nó selecionado cria um irmão.
+    fireEvent.keyDown(window, { key: "Enter" });
+    await waitFor(() => expect(nodeButtons()).toHaveLength(before + 2));
+  });
+
+  it("F2 renomeia o nó selecionado e Escape cancela a edição", async () => {
+    render(<App />);
+    await screen.findByTestId("canvas");
+
+    fireEvent.click(nodeButtons()[0]);
+    fireEvent.keyDown(window, { key: "F2" });
+
+    const editor = await waitFor(() => {
+      const input = document.activeElement as HTMLInputElement;
+      expect(input.tagName).toBe("INPUT");
+      return input;
+    });
+    expect(editor.value.length).toBeGreaterThan(0);
+
+    fireEvent.keyDown(editor, { key: "Escape" });
+    await waitFor(() => expect(document.activeElement?.tagName).not.toBe("INPUT"));
+  });
+
+  it("Ctrl+/ abre o painel de atalhos", async () => {
+    render(<App />);
+    await screen.findByTestId("canvas");
+
+    fireEvent.keyDown(window, { key: "/", ctrlKey: true });
+    const dialog = await screen.findByRole("dialog", { name: "Atalhos" });
+    expect(within(dialog).getByText("Criar nó filho e editar")).toBeTruthy();
   });
 });
 

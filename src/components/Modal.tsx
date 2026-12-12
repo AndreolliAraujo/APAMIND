@@ -155,7 +155,9 @@ export function Modal({
         </header>
         <div className={`flex min-h-0 flex-1 flex-col ${bodyClassName}`}>{children}</div>
         {footer && (
-          <div className={`flex items-center justify-end gap-2 border-t px-5 py-3 ${isDark ? "border-white/8" : "border-black/8"}`}>
+          <div
+            className={`flex items-center justify-end gap-2 border-t px-5 py-3 ${isDark ? "border-white/8" : "border-black/8"}`}
+          >
             {footer}
           </div>
         )}
@@ -198,7 +200,11 @@ export function ConfirmDialog({
       role="alertdialog"
       footer={
         <>
-          <button type="button" onClick={onCancel} className={`rounded-xl border px-4 py-2 text-sm ${buttonClass(isDark)}`}>
+          <button
+            type="button"
+            onClick={onCancel}
+            className={`rounded-xl border px-4 py-2 text-sm ${buttonClass(isDark)}`}
+          >
             {cancelLabel}
           </button>
           <button

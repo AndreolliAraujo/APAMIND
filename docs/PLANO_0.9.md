@@ -140,4 +140,10 @@ espaço em disco e limpeza de órfãos. Só entra se o uso real mostrar necessid
 
 - **2026-12-12** — tag `rollback/pre-0.9.0` criada em `b226e1c`; branch `feat/0.9.0`.
 - Antes de iniciar: correção pendente em anexos (aspas em caminho colado) foi concluída e commitada.
-- 0.9.0 em andamento.
+- **0.9.0 concluída**: tokens, ícones, `Modal`/`ConfirmDialog`/`Toast`, `NodeView` memoizado,
+  edição por teclado (`Tab`/`Enter`/`Shift+Tab`/`F2`/`Esc`), barra flutuante e painel de atalhos.
+  237 testes verdes; nenhuma mudança no formato do workspace.
+- **Desvios registrados**: `EdgeLayer` ficou para a 0.9.1 (a geometria de aresta muda lá de qualquer
+  forma) e o botão "cor" da barra flutuante virou "estilo", que abre o inspetor — evita um popover
+  novo só para escolher tom.
+- Próxima: **0.9.1 (A2)**.

@@ -3,6 +3,7 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import DOMPurify from "dompurify";
 import {
   type MMap,
@@ -16,7 +17,6 @@ import {
   type Workspace,
   TEMPLATES,
   ATTACH_TYPES,
-  ATTACH_ICONS,
   uid,
   clamp,
   mkNode,
@@ -24,7 +24,7 @@ import {
 } from "./core/model";
 import { collectBrokenMapLinks, countMapReferences, normalizeReferenceKey } from "./core/references";
 import { edgePath } from "./core/geometry";
-import { TONES, TONE_HEX, SHAPES, shapeClass } from "./ui/theme";
+import { TONES, TONE_HEX, SHAPES, iconBg } from "./ui/theme";
 import { createMap } from "./core/templates";
 import { PRESETS, presetById, presetDecoration, presetEdgePath, timelineAxisY } from "./core/presets";
 import { PresetPreview } from "./components/PresetPreview";
@@ -77,8 +77,7 @@ import {
   rgbaToHex,
   type BackgroundPreset,
 } from "./backgrounds";
-import { MINIMAL_NODE_WIDTH, MINIMAL_THEME, isMinimalTemplate, minimalNodeClass, minimalNodeColor } from "./ui/minimal";
-import { MinimalNodeBody } from "./components/MinimalNodeBody";
+import { MINIMAL_THEME, isMinimalTemplate } from "./ui/minimal";
 import {
   minimalEdgeFor,
   minimalEdgeHorizontal,
@@ -87,6 +86,8 @@ import {
   minimalTipId,
 } from "./core/minimal";
 import { CloseFailureDialog, ColorInput, CtxBtn, EmojiPicker } from "./components/AppControls";
+import { NodeView, type NodeActions } from "./components/NodeView";
+import { NodeToolbar } from "./components/NodeToolbar";
 import { RecoveryDialog } from "./components/RecoveryDialog";
 import { Modal, ConfirmDialog } from "./components/Modal";
 import { ToastViewport, toastError, toastInfo } from "./components/Toast";
@@ -122,13 +123,27 @@ type CtxMenu = {
 // Rótulos da geometria da conexão usados no menu de contexto.
 const ROUTING_LABELS: Record<EdgeRouting, string> = { curve: "Curva", straight: "Reta", ortho: "Ortogonal" };
 
-// ── Markdown renderer (simple) ─────────────────────────────────────
+// Painel de atalhos (Ctrl+/). Lista única: a mesma que a interface exibe.
+const SHORTCUTS: { keys: string; action: string }[] = [
+  { keys: "Tab", action: "Criar nó filho e editar" },
+  { keys: "Enter", action: "Criar nó irmão e editar" },
+  { keys: "Shift+Tab", action: "Ir para o nó pai" },
+  { keys: "F2", action: "Renomear nó selecionado" },
+  { keys: "Esc", action: "Cancelar edição / limpar seleção" },
+  { keys: "Delete", action: "Excluir seleção" },
+  { keys: "Ctrl+C / Ctrl+V", action: "Copiar / colar nós" },
+  { keys: "Ctrl+D", action: "Duplicar seleção" },
+  { keys: "Ctrl+Z / Ctrl+Shift+Z", action: "Desfazer / refazer" },
+  { keys: "Ctrl+A", action: "Selecionar tudo" },
+  { keys: "Ctrl+F", action: "Buscar nós" },
+  { keys: "Ctrl+I", action: "Abrir/fechar inspetor" },
+  { keys: "Ctrl+N", action: "Notas do nó" },
+  { keys: "Ctrl+L", action: "Inserir link/anexo" },
+  { keys: "Ctrl+/", action: "Mostrar/ocultar atalhos" },
+  { keys: "F", action: "Ajustar o mapa à tela" },
+];
 
-function iconBg(tone: number, isDark: boolean) {
-  const t = TONES[tone % TONES.length];
-  if (!t) return isDark ? "bg-white/8 border border-white/20 backdrop-blur-sm" : "bg-black/5 border border-black/12";
-  return `bg-gradient-to-br ${t}`;
-}
+// ── Markdown renderer (simple) ─────────────────────────────────────
 
 function escapeHtml(s: string) {
   const AMP = String.fromCharCode(38);
@@ -342,6 +357,7 @@ export default function App() {
   const [showNotesModal, setShowNotesModal] = useState(false);
   const [showBgPanel, setShowBgPanel] = useState(false);
   const [showLayoutModal, setShowLayoutModal] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchIdx, setSearchIdx] = useState(0);
@@ -749,18 +765,45 @@ export default function App() {
   }
 
   // ── Node / edge actions ──────────────────────────────
-  function addNodeAt(x: number, y: number, parentId?: string) {
+  function addNodeAt(
+    x: number,
+    y: number,
+    parentId?: string,
+    options: { startEditing?: boolean; title?: string; note?: string } = {},
+  ) {
     pushUndo();
-    const n = mkNode("Nova ideia", "Duplo clique para editar", x, y, TONES.length - 1);
+    const n = mkNode(options.title ?? "Nova ideia", options.note ?? "", x, y, TONES.length - 1);
     updMap((m) => ({ ...addNodeToMap(m, n, parentId), ts: new Date().toISOString() }));
     setSel(new Set([n.id]));
+    setEditField("title");
+    if (options.startEditing !== false) setEditId(n.id);
   }
 
-  function addChildNode(parentId: string) {
+  // Filhos nascem à direita do pai, alternando acima/abaixo para não empilhar.
+  function childSlot(parentId: string) {
     const p = nodeMap.get(parentId);
-    if (!p) return;
-    const a = Math.random() * Math.PI * 2;
-    addNodeAt(p.x + Math.cos(a) * 200, p.y + Math.sin(a) * 150, parentId);
+    if (!p) return null;
+    const existing = map.edges.filter((e) => e.source === parentId).length;
+    const offset = existing === 0 ? 0 : (existing % 2 === 1 ? 1 : -1) * Math.ceil(existing / 2) * 92;
+    return { x: p.x + 250, y: p.y + offset };
+  }
+
+  function addChildNode(parentId: string, options: { startEditing?: boolean } = {}) {
+    const slot = childSlot(parentId);
+    if (!slot) return;
+    addNodeAt(slot.x, slot.y, parentId, { startEditing: options.startEditing ?? true });
+  }
+
+  // Irmão herda o pai do nó; raiz sem pai ganha um vizinho livre.
+  function addSiblingNode(id: string, options: { startEditing?: boolean } = {}) {
+    const node = nodeMap.get(id);
+    if (!node) return;
+    const parentId = parentMap.get(id);
+    if (!parentId) {
+      addNodeAt(node.x + 260, node.y + 140, undefined, { startEditing: options.startEditing ?? true });
+      return;
+    }
+    addNodeAt(node.x, node.y + 96, parentId, { startEditing: options.startEditing ?? true });
   }
 
   function deleteNodes(ids: Set<string>) {
@@ -1219,11 +1262,68 @@ export default function App() {
   // O listener é registrado uma única vez, mas sempre chama o handler do render
   // atual (via ref). Sem isso, as closures ficavam presas ao primeiro render e
   // Ctrl+Z/C/V/D e Esc operavam sobre estado vazio/antigo.
+  //
+  // `modalOpenRef` impede que atalhos do canvas (Enter, Tab, Delete) ajam por
+  // trás de um diálogo aberto — Enter dentro de um modal é do modal.
+  const modalOpenRef = useRef(false);
+  modalOpenRef.current =
+    showModal ||
+    showExport ||
+    showImport ||
+    showNotesModal ||
+    showChecklistModal ||
+    showLayoutModal ||
+    showBgPanel ||
+    shortcutsOpen ||
+    !!attachModal ||
+    !!nodeAttachModal ||
+    !!confirmRequest;
   const keyHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {});
   useEffect(() => {
     keyHandlerRef.current = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement).tagName;
       if (tag === "INPUT" || tag === "TEXTAREA") return;
+
+      // O painel de atalhos precisa funcionar como alternador mesmo aberto.
+      if ((e.ctrlKey || e.metaKey) && e.key === "/") {
+        e.preventDefault();
+        setShortcutsOpen((open) => !open);
+        return;
+      }
+      if (modalOpenRef.current) return;
+
+      // Edição por teclado, no padrão dos editores de mapa mental.
+      if (e.key === "Tab" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        const s = selRef.current;
+        if (s.size === 1) {
+          e.preventDefault();
+          if (e.shiftKey) {
+            const parent = parentMap.get([...s][0]);
+            if (parent) setSel(new Set([parent]));
+          } else {
+            addChildNode([...s][0], { startEditing: true });
+          }
+        }
+        return;
+      }
+      if (e.key === "Enter" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        const s = selRef.current;
+        if (s.size === 1) {
+          e.preventDefault();
+          addSiblingNode([...s][0], { startEditing: true });
+        }
+        return;
+      }
+      if (e.key === "F2") {
+        const s = selRef.current;
+        if (s.size === 1) {
+          e.preventDefault();
+          setEditField("title");
+          setEditId([...s][0]);
+        }
+        return;
+      }
+
       if (e.key === "Delete" || e.key === "Backspace") {
         const s = selRef.current;
         if (s.size > 0) {
@@ -1403,6 +1503,67 @@ export default function App() {
     e.preventDefault();
     e.stopPropagation();
     setCtx({ x: e.clientX, y: e.clientY, edgeId: id });
+  }
+
+  // ── Ações do nó (identidade estável) ─────────────────
+  // O NodeView é memoizado; para o memo funcionar, este objeto precisa ter a
+  // mesma identidade entre renders. Os handlers mudam a cada render, então o
+  // objeto estável delega para o ref, que sempre aponta para o render atual.
+  const nodeHandlersRef = useRef<NodeActions | null>(null);
+  nodeHandlersRef.current = {
+    onMouseDown: (ev, id) => onNodeDown(ev, id),
+    onClick: (ev, id) => {
+      if (!dragRef.current) onNodeClick(ev, id);
+    },
+    onDoubleClick: (ev, id) => onNodeDblClick(ev, id),
+    onContextMenu: (ev, id) => onNodeCtx(ev, id),
+    onHandleDown: (ev, id) => onHandleDown(ev, id),
+    onKeySelect: (id) => {
+      setSel(new Set([id]));
+      setInspectorOpen(true);
+    },
+    onDelete: (id) => deleteNodes(new Set([id])),
+    onToggleCollapse: (id) => toggleCollapse(id),
+    onOpenAttachments: (id) => setNodeAttachModal(id),
+    onChangeTitle: (id, value) => updateNodeFn(id, { title: value }),
+    onEndEdit: () => setEditId(null),
+    onInlineKeyDown: (ev, id) => handleInlineTitleKey(ev, id),
+  };
+  const nodeActions = useMemo<NodeActions>(
+    () => ({
+      onMouseDown: (ev, id) => nodeHandlersRef.current!.onMouseDown(ev, id),
+      onClick: (ev, id) => nodeHandlersRef.current!.onClick(ev, id),
+      onDoubleClick: (ev, id) => nodeHandlersRef.current!.onDoubleClick(ev, id),
+      onContextMenu: (ev, id) => nodeHandlersRef.current!.onContextMenu(ev, id),
+      onHandleDown: (ev, id) => nodeHandlersRef.current!.onHandleDown(ev, id),
+      onKeySelect: (id) => nodeHandlersRef.current!.onKeySelect(id),
+      onDelete: (id) => nodeHandlersRef.current!.onDelete(id),
+      onToggleCollapse: (id) => nodeHandlersRef.current!.onToggleCollapse(id),
+      onOpenAttachments: (id) => nodeHandlersRef.current!.onOpenAttachments(id),
+      onChangeTitle: (id, value) => nodeHandlersRef.current!.onChangeTitle(id, value),
+      onEndEdit: () => nodeHandlersRef.current!.onEndEdit(),
+      onInlineKeyDown: (ev, id) => nodeHandlersRef.current!.onInlineKeyDown(ev, id),
+    }),
+    [],
+  );
+
+  // Enter confirma e sai; Escape sai; Tab confirma e cria um filho já em edição.
+  function handleInlineTitleKey(ev: ReactKeyboardEvent<HTMLInputElement>, id: string) {
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      setEditId(null);
+      return;
+    }
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      setEditId(null);
+      return;
+    }
+    if (ev.key === "Tab") {
+      ev.preventDefault();
+      setEditId(null);
+      addChildNode(id, { startEditing: true });
+    }
   }
 
   // ── Minimap ──────────────────────────────────────────
@@ -1634,39 +1795,13 @@ export default function App() {
 
             {/* Atalhos */}
             <div className="px-4 mt-4 pb-5">
-              <p
-                className={`text-[11px] font-semibold uppercase tracking-widest mb-2.5 ${isDark ? "text-slate-500" : "text-slate-400"}`}
+              <button
+                onClick={() => setShortcutsOpen(true)}
+                className={`flex w-full items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium transition ${btn}`}
               >
-                Atalhos
-              </p>
-              <div
-                className={`text-[12px] space-y-1.5 leading-relaxed ${isDark ? "text-slate-400" : "text-slate-500"}`}
-              >
-                <p>
-                  <b>Shift+arrastar</b> fundo → selecionar grupo
-                </p>
-                <p>
-                  <b>Clique</b> nó → selecionar · <b>Duplo clique</b> → Inspetor
-                </p>
-                <p>
-                  <b>Ctrl+I</b> → abrir/fechar Inspetor · <b>Ctrl+N</b> → notas
-                </p>
-                <p>
-                  <b>Botão direito</b> → menu de contexto
-                </p>
-                <p>
-                  <b>Scroll</b> → zoom · <b>Arrastar fundo</b> → pan
-                </p>
-                <p>
-                  <b>Ctrl+C/V</b> → copiar/colar · <b>Ctrl+Z</b> → desfazer
-                </p>
-                <p>
-                  <b>Ctrl+A</b> → selecionar tudo · <b>Ctrl+N</b> → notas
-                </p>
-                <p>
-                  <b>Delete</b> → excluir · <b>F</b> → ajustar zoom
-                </p>
-              </div>
+                <Icon name="keyboard" size={14} />
+                Atalhos (Ctrl+/)
+              </button>
             </div>
           </aside>
         )}
@@ -1715,24 +1850,29 @@ export default function App() {
                   />
                 ) : (
                   <h1
-                    className="text-sm font-semibold truncate cursor-pointer hover:opacity-70"
+                    className="flex items-center gap-1.5 text-sm font-semibold truncate cursor-pointer hover:opacity-70"
                     onClick={() => {
                       setMapTitleDraft(map.title);
                       setEditingMapTitle(true);
                     }}
                     title="Clique para renomear"
                   >
-                    {map.title} ✎
+                    <span className="truncate">{map.title}</span>
                   </h1>
                 )}
-                <p className="text-xs text-slate-500">
-                  {map.template} · {map.nodes.length} nós
-                </p>
-                <p
-                  aria-live="polite"
-                  className={`text-xs mt-1 ${saveStatus === "error" ? "text-red-400" : saveStatus === "saving" ? "text-amber-400" : "text-emerald-500"}`}
-                >
-                  {saveStatus === "saving" ? "Salvando…" : saveStatus === "error" ? "Erro ao salvar" : "Salvo"}
+                <p aria-live="polite" className="text-xs text-slate-500">
+                  {templateLabel(map.template)} · {map.nodes.length} nós ·{" "}
+                  <span
+                    className={
+                      saveStatus === "error"
+                        ? "text-red-400"
+                        : saveStatus === "saving"
+                          ? "text-amber-400"
+                          : "text-emerald-500"
+                    }
+                  >
+                    {saveStatus === "saving" ? "Salvando…" : saveStatus === "error" ? "Erro ao salvar" : "Salvo"}
+                  </span>
                 </p>
                 {saveError && (
                   <p role="alert" className="text-xs text-red-400 mt-1">
@@ -1757,10 +1897,11 @@ export default function App() {
             <div className="flex items-center gap-1.5">
               <button
                 onClick={() => setShowLayoutModal(true)}
-                className={`hidden md:block rounded-lg bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 hover:bg-indigo-500/20 px-2.5 py-1.5 text-xs transition`}
+                className={`hidden md:flex items-center gap-1.5 rounded-lg bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 hover:bg-indigo-500/20 px-2.5 py-1.5 text-xs transition`}
                 title="Auto-organizar"
               >
-                🪄 Organizar
+                <Icon name="sparkles" size={14} />
+                Organizar
               </button>
               <span className={`hidden sm:block w-px h-6 mx-1 ${isDark ? "bg-white/10" : "bg-black/10"}`} />
               <button
@@ -1770,7 +1911,7 @@ export default function App() {
                 title="Focar nó selecionado (selecione um nó primeiro)"
                 aria-label="Focar nó selecionado (selecione um nó primeiro)"
               >
-                🔍
+                <Icon name="focus" />
               </button>
               <div className="relative">
                 <button
@@ -1779,10 +1920,11 @@ export default function App() {
                     setSearchQuery("");
                     setSearchIdx(0);
                   }}
-                  className={`rounded-lg border px-2 py-1.5 text-xs ${btn} ${searchOpen ? "border-indigo-400 bg-indigo-500/15 text-indigo-300" : ""}`}
+                  className={`flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs ${btn} ${searchOpen ? "border-indigo-400 bg-indigo-500/15 text-indigo-300" : ""}`}
                   title="Buscar nós (Ctrl+F)"
                 >
-                  Search
+                  <Icon name="search" size={14} />
+                  Buscar
                 </button>
                 {searchOpen && (
                   <div
@@ -1833,8 +1975,9 @@ export default function App() {
                           setSearchIdx(0);
                         }}
                         className={`rounded-lg border px-2 py-1.5 text-xs ${btn}`}
+                        aria-label="Fechar busca"
                       >
-                        ✕
+                        <Icon name="close" size={14} />
                       </button>
                     </div>
                     {searchQuery.trim() && (
@@ -1891,7 +2034,7 @@ export default function App() {
                 title="Desfazer"
                 aria-label="Desfazer"
               >
-                ↶
+                <Icon name="undo" />
               </button>
               <button
                 onClick={redo}
@@ -1900,7 +2043,7 @@ export default function App() {
                 title="Refazer"
                 aria-label="Refazer"
               >
-                ↷
+                <Icon name="redo" />
               </button>
               <span className={`hidden sm:block w-px h-6 ${isDark ? "bg-white/10" : "bg-black/10"}`} />
               <button
@@ -1908,7 +2051,7 @@ export default function App() {
                 className={`rounded-lg border px-2 py-1.5 text-xs ${btn}`}
                 aria-label="Diminuir zoom"
               >
-                −
+                <Icon name="zoomOut" />
               </button>
               <span data-testid="zoom-level" className="text-xs w-12 text-center tabular-nums">
                 {Math.round(vp.zoom * 100)}%
@@ -1918,7 +2061,7 @@ export default function App() {
                 className={`rounded-lg border px-2 py-1.5 text-xs ${btn}`}
                 aria-label="Aumentar zoom"
               >
-                +
+                <Icon name="zoomIn" />
               </button>
               <button
                 onClick={fitView}
@@ -1926,44 +2069,56 @@ export default function App() {
                 title="Ajustar (F)"
                 aria-label="Ajustar (F)"
               >
-                ⊞
+                <Icon name="fit" />
               </button>
               <span className={`hidden sm:block w-px h-6 ${isDark ? "bg-white/10" : "bg-black/10"}`} />
               <button
                 onClick={() => setShowImport(true)}
-                className={`hidden sm:block rounded-lg border px-2.5 py-1.5 text-xs ${btn}`}
+                className={`hidden sm:flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs ${btn}`}
                 aria-label="Importar"
               >
+                <Icon name="upload" size={14} />
                 Importar
               </button>
               <button
                 onClick={() => setShowExport(true)}
-                className={`hidden sm:block rounded-lg border px-2.5 py-1.5 text-xs ${btn}`}
+                className={`hidden sm:flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs ${btn}`}
                 aria-label="Exportar"
               >
+                <Icon name="download" size={14} />
                 Exportar
               </button>
               <button
                 onClick={() => setShowBgPanel(true)}
-                className={`hidden sm:block rounded-lg border px-2.5 py-1.5 text-xs ${btn}`}
+                className={`hidden sm:flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs ${btn}`}
                 aria-label="Painel de fundo"
               >
-                🎨 Fundo
+                <Icon name="palette" size={14} />
+                Fundo
+              </button>
+              <button
+                onClick={() => setShortcutsOpen(true)}
+                className={`rounded-lg border px-2 py-1.5 text-xs ${btn}`}
+                title="Atalhos (Ctrl+/)"
+                aria-label="Atalhos de teclado"
+              >
+                <Icon name="keyboard" />
               </button>
               <button
                 onClick={() => setSidebarOpen((s) => !s)}
-                className={`hidden lg:block rounded-lg border px-2.5 py-1.5 text-xs ${btn}`}
+                className={`hidden lg:flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs ${btn}`}
                 title="Ocultar/mostrar painel"
                 aria-label="Alternar barra lateral"
               >
-                {sidebarOpen ? "◀ Ocultar" : "▶ Painel"}
+                <Icon name={sidebarOpen ? "chevronLeft" : "chevronRight"} size={14} />
+                {sidebarOpen ? "Ocultar" : "Painel"}
               </button>
               <button
                 onClick={toggleTheme}
                 className="rounded-lg bg-gradient-to-r from-indigo-500 to-violet-500 px-3 py-1.5 text-xs font-medium text-white shadow shadow-indigo-500/20"
                 aria-label="Alternar tema claro/escuro"
               >
-                {isDark ? "☀️" : "🌙"}
+                <Icon name={isDark ? "sun" : "moon"} size={15} />
               </button>
             </div>
           </header>
@@ -2154,180 +2309,41 @@ export default function App() {
               {/* Nodes */}
               {map.nodes.map((n) => {
                 if (!isVisible(n.id)) return null;
-                const isSel = sel.has(n.id);
-                const isEdit = editId === n.id;
-                const nHasKids = hasKids.has(n.id);
-                const isCollapsed = collapsed.has(n.id);
-                const isRootNode = minimal && n.id === map.nodes[0]?.id;
                 return (
-                  <div
+                  <NodeView
                     key={n.id}
-                    className={
-                      minimal
-                        ? minimalNodeClass(isRootNode, isSel)
-                        : `group absolute flex items-center gap-3 border p-3 shadow-xl transition-shadow select-none
-                      ${shapeClass(n.shape)}
-                      ${n.shape === "circle" ? "w-36 h-36 flex-col justify-center text-center !gap-1.5 !p-3" : "min-w-[10rem] max-w-[16rem]"}
-                      ${
-                        isSel
-                          ? `border-indigo-400 shadow-indigo-500/25 ring-2 ring-indigo-400/25 z-10 ${isDark ? "bg-slate-900/90" : "bg-white/95"}`
-                          : isDark
-                            ? "border-white/12 bg-slate-900/80 shadow-black/20 hover:border-white/25 hover:shadow-lg"
-                            : "border-slate-200 bg-white/90 shadow-slate-200/60 hover:border-slate-300 hover:shadow-lg"
-                      }`
-                    }
-                    style={{
-                      left: n.x,
-                      top: n.y,
-                      transform: `translate(-50%, -50%) scale(${n.scale ?? 1})`,
-                      cursor: cursor === "grabbing" ? "grabbing" : "grab",
-                      ...(minimal ? { color: minimalNodeColor(isRootNode) } : {}),
-                      ...(minimal && !isRootNode ? { width: MINIMAL_NODE_WIDTH } : {}),
-                      ...(!minimal && n.borderColor ? { borderColor: n.borderColor } : {}),
-                    }}
-                    tabIndex={0}
-                    role="button"
-                    aria-label={`No: ${n.title}`}
-                    onMouseDown={(ev) => onNodeDown(ev, n.id)}
-                    onClick={(ev) => {
-                      if (!dragRef.current) onNodeClick(ev, n.id);
-                    }}
-                    onDoubleClick={(ev) => onNodeDblClick(ev, n.id)}
-                    onContextMenu={(ev) => onNodeCtx(ev, n.id)}
-                    onKeyDown={(ev) => {
-                      if (ev.key === "Enter" || ev.key === " ") {
-                        ev.preventDefault();
-                        setSel(new Set([n.id]));
-                        setInspectorOpen(true);
-                      } else if (ev.key === "Delete" || ev.key === "Backspace") {
-                        ev.preventDefault();
-                        const s = new Set<string>([n.id]);
-                        const w = wsRef.current;
-                        const m = w.maps.find((mp) => mp.id === w.active);
-                        if (!m) return;
-                        recordHistory(m);
-                        setWs((w2) => ({
-                          ...w2,
-                          maps: w2.maps.map((mp) =>
-                            mp.id === w2.active
-                              ? {
-                                  ...mp,
-                                  nodes: mp.nodes.filter((x) => !s.has(x.id)),
-                                  edges: mp.edges.filter((ed) => !s.has(ed.source) && !s.has(ed.target)),
-                                }
-                              : mp,
-                          ),
-                        }));
-                        setSel(new Set());
-                        setEditId(null);
-                      }
-                    }}
-                  >
-                    {minimal ? (
-                      <MinimalNodeBody
-                        node={n}
-                        isRoot={isRootNode}
-                        editing={isEdit && editField === "title"}
-                        onChangeTitle={(value) => updateNodeFn(n.id, { title: value })}
-                        onEndEdit={() => setEditId(null)}
-                      />
-                    ) : (
-                      <>
-                        <div
-                          className={`${n.shape === "circle" ? "h-8 w-8" : "h-10 w-10"} shrink-0 rounded-xl ${iconBg(n.tone, isDark)} shadow-md flex items-center justify-center text-lg emoji`}
-                        >
-                          {n.icon || ""}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          {isEdit && editField === "title" ? (
-                            <input
-                              autoFocus
-                              value={n.title}
-                              onChange={(ev) => updateNodeFn(n.id, { title: ev.target.value })}
-                              onBlur={() => setEditId(null)}
-                              onKeyDown={(ev) => {
-                                if (ev.key === "Enter" || ev.key === "Escape") setEditId(null);
-                              }}
-                              onClick={(ev) => ev.stopPropagation()}
-                              className={`w-full rounded-lg border px-2 py-1 text-sm font-semibold outline-none ${inp}`}
-                            />
-                          ) : (
-                            <div className="text-sm font-semibold truncate">{n.title}</div>
-                          )}
-                          {n.note && !isEdit && (
-                            <div className={`text-xs mt-0.5 truncate ${isDark ? "text-slate-400" : "text-slate-500"}`}>
-                              {n.note}
-                            </div>
-                          )}
-                          {n.checklist && n.checklist.length > 0 && !isEdit && (
-                            <div className="mt-1 space-y-0.5">
-                              {n.checklist.slice(0, 2).map((c, i) => (
-                                <div key={i} className="flex items-center gap-1 text-[10px]">
-                                  <span className={c.done ? "text-emerald-400" : "text-slate-500"}>
-                                    {c.done ? "☑" : "☐"}
-                                  </span>
-                                  <span className={`truncate ${c.done ? "line-through opacity-50" : ""}`}>
-                                    {c.text}
-                                  </span>
-                                </div>
-                              ))}
-                              {n.checklist.length > 2 && (
-                                <span className="text-[10px] text-slate-500">+{n.checklist.length - 2} itens</span>
-                              )}
-                            </div>
-                          )}
-                          {n.attachments && n.attachments.length > 0 && !isEdit && (
-                            <button
-                              onClick={(ev) => {
-                                ev.stopPropagation();
-                                setNodeAttachModal(n.id);
-                              }}
-                              className={`mt-1 flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded border transition ${isDark ? "border-white/10 bg-white/5 hover:bg-white/10" : "border-black/5 bg-slate-50 hover:bg-slate-100"}`}
-                              title={`${n.attachments.length} anexo(s). Clique para ver/abrir.`}
-                            >
-                              <span className="emoji">{ATTACH_ICONS[n.attachments[0].type]}</span>
-                              {n.attachments.length > 1 && (
-                                <span className="opacity-70">+{n.attachments.length - 1}</span>
-                              )}
-                            </button>
-                          )}
-                        </div>
-
-                        {/* Collapse toggle (inline) */}
-                        {nHasKids && (
-                          <button
-                            onClick={(ev) => {
-                              ev.stopPropagation();
-                              toggleCollapse(n.id);
-                            }}
-                            className={`shrink-0 flex items-center justify-center w-5 h-5 rounded-full text-[12px] font-bold z-20 transition-colors
-                          ${isDark ? "bg-white/10 hover:bg-white/20 text-white" : "bg-black/5 hover:bg-black/10 text-slate-700"}`}
-                            aria-label="Colapsar ou expandir ramo"
-                          >
-                            {isCollapsed ? "+" : "−"}
-                          </button>
-                        )}
-                      </>
-                    )}
-
-                    {/* Connection handles */}
-                    {(["top", "right", "bottom", "left"] as const).map((pos) => (
-                      <div
-                        key={pos}
-                        className={`absolute w-3.5 h-3.5 rounded-full border-2 opacity-0 group-hover:opacity-100 hover:!opacity-100 hover:scale-125 transition-all cursor-crosshair z-20
-                          ${isDark ? "border-indigo-400 bg-slate-800" : "border-indigo-500 bg-white"}
-                          ${pos === "top" ? "-top-[7px] left-1/2 -translate-x-1/2" : ""}
-                          ${pos === "bottom" ? "-bottom-[7px] left-1/2 -translate-x-1/2" : ""}
-                          ${pos === "left" ? "-left-[7px] top-1/2 -translate-y-1/2" : ""}
-                          ${pos === "right" ? "-right-[7px] top-1/2 -translate-y-1/2" : ""}
-                        `}
-                        onMouseDown={(ev) => onHandleDown(ev, n.id)}
-                      />
-                    ))}
-                  </div>
+                    node={n}
+                    isSelected={sel.has(n.id)}
+                    isEditing={editId === n.id && editField === "title"}
+                    isRoot={minimal && n.id === map.nodes[0]?.id}
+                    minimal={minimal}
+                    isDark={isDark}
+                    hasChildren={hasKids.has(n.id)}
+                    isCollapsed={collapsed.has(n.id)}
+                    cursor={cursor}
+                    actions={nodeActions}
+                  />
                 );
               })}
             </div>
+
+            {/* Toolbar flutuante: só existe quando há um nó selecionado e fora de edição. */}
+            {selected && editId !== selected.id && (
+              <NodeToolbar
+                x={vp.x + selected.x * vp.zoom}
+                y={vp.y + selected.y * vp.zoom - (70 * vp.zoom + 10)}
+                isDark={isDark}
+                onAddChild={() => addChildNode(selected.id, { startEditing: true })}
+                onAddSibling={() => addSiblingNode(selected.id, { startEditing: true })}
+                onNotes={() => {
+                  setNotesEditMode(!selected.markdown);
+                  setShowNotesModal(true);
+                }}
+                onStyle={() => setInspectorOpen(true)}
+                onDuplicate={duplicateSel}
+                onDelete={() => deleteNodes(sel)}
+              />
+            )}
 
             {/* Mini map */}
             {mmBounds && map.nodes.length > 0 && (
@@ -3156,78 +3172,78 @@ export default function App() {
                 </>
               }
             >
-                {isMapType ? (
-                  <div className="mt-5 space-y-1.5 max-h-52 overflow-y-auto custom-scroll">
-                    {otherMaps.length === 0 ? (
-                      <p className="text-sm text-slate-500 italic">Nenhum outro mapa disponível.</p>
-                    ) : (
-                      otherMaps.map((m) => (
-                        <button
-                          key={m.id}
-                          onClick={() => {
-                            confirmAttach(`map://${m.id}`, m.title);
-                          }}
-                          className={`w-full text-left rounded-xl border px-4 py-2.5 text-sm transition ${
-                            isDark
-                              ? "border-white/10 bg-white/5 hover:bg-indigo-500/15 hover:border-indigo-400/50"
-                              : "border-black/10 bg-slate-50 hover:bg-indigo-50 hover:border-indigo-300"
-                          }`}
-                        >
-                          <span className="font-medium">{m.title}</span>
-                          <span className={`block text-xs mt-0.5 ${isDark ? "text-slate-500" : "text-slate-400"}`}>
-                            {m.template} · {m.nodes.length} nós
-                          </span>
-                        </button>
-                      ))
-                    )}
-                  </div>
-                ) : (
-                  <>
-                    <label className="block mt-5 text-xs text-slate-500">Caminho / URL</label>
-                    <input
-                      autoFocus
-                      value={attachPath}
-                      onChange={(ev) => setAttachPath(ev.target.value)}
-                      onKeyDown={(ev) => {
-                        if (ev.key === "Enter" && attachPath.trim()) confirmAttach(attachPath.trim(), attachName);
-                        if (ev.key === "Escape") setAttachModal(null);
-                      }}
-                      placeholder={
-                        att.type === "url" ? "https://exemplo.com ou C:\\arquivo.txt" : "C:\\arquivos\\foto.png"
-                      }
-                      className={`mt-1.5 w-full rounded-xl border px-4 py-2.5 text-sm outline-none ${inp}`}
-                    />
-                    <label className="block mt-3 text-xs text-slate-500">Nome (opcional)</label>
-                    <input
-                      value={attachName}
-                      onChange={(ev) => setAttachName(ev.target.value)}
-                      placeholder="Meu arquivo"
-                      className={`mt-1.5 w-full rounded-xl border px-4 py-2.5 text-sm outline-none ${inp}`}
-                    />
-                  </>
-                )}
-
-                <div className="mt-5">
-                  <label className="text-xs text-slate-500 block mb-2">Tipo</label>
-                  <div className="flex gap-2 flex-wrap">
-                    {ATTACH_TYPES.map((t) => (
+              {isMapType ? (
+                <div className="mt-5 space-y-1.5 max-h-52 overflow-y-auto custom-scroll">
+                  {otherMaps.length === 0 ? (
+                    <p className="text-sm text-slate-500 italic">Nenhum outro mapa disponível.</p>
+                  ) : (
+                    otherMaps.map((m) => (
                       <button
-                        key={t.type}
-                        onClick={() => setAttachModal({ nodeId: attachModal.nodeId, type: t.type })}
-                        className={`flex flex-col items-center rounded-xl border p-3 w-16 transition ${
-                          attachModal.type === t.type
-                            ? "border-indigo-400 bg-indigo-500/15 text-indigo-200"
-                            : isDark
-                              ? "border-white/10 bg-white/5 hover:bg-white/10"
-                              : "border-black/10 bg-white hover:bg-slate-50"
+                        key={m.id}
+                        onClick={() => {
+                          confirmAttach(`map://${m.id}`, m.title);
+                        }}
+                        className={`w-full text-left rounded-xl border px-4 py-2.5 text-sm transition ${
+                          isDark
+                            ? "border-white/10 bg-white/5 hover:bg-indigo-500/15 hover:border-indigo-400/50"
+                            : "border-black/10 bg-slate-50 hover:bg-indigo-50 hover:border-indigo-300"
                         }`}
                       >
-                        <span className="emoji text-2xl">{t.icon}</span>
-                        <span className="text-[10px] mt-1">{t.label}</span>
+                        <span className="font-medium">{m.title}</span>
+                        <span className={`block text-xs mt-0.5 ${isDark ? "text-slate-500" : "text-slate-400"}`}>
+                          {m.template} · {m.nodes.length} nós
+                        </span>
                       </button>
-                    ))}
-                  </div>
+                    ))
+                  )}
                 </div>
+              ) : (
+                <>
+                  <label className="block mt-5 text-xs text-slate-500">Caminho / URL</label>
+                  <input
+                    autoFocus
+                    value={attachPath}
+                    onChange={(ev) => setAttachPath(ev.target.value)}
+                    onKeyDown={(ev) => {
+                      if (ev.key === "Enter" && attachPath.trim()) confirmAttach(attachPath.trim(), attachName);
+                      if (ev.key === "Escape") setAttachModal(null);
+                    }}
+                    placeholder={
+                      att.type === "url" ? "https://exemplo.com ou C:\\arquivo.txt" : "C:\\arquivos\\foto.png"
+                    }
+                    className={`mt-1.5 w-full rounded-xl border px-4 py-2.5 text-sm outline-none ${inp}`}
+                  />
+                  <label className="block mt-3 text-xs text-slate-500">Nome (opcional)</label>
+                  <input
+                    value={attachName}
+                    onChange={(ev) => setAttachName(ev.target.value)}
+                    placeholder="Meu arquivo"
+                    className={`mt-1.5 w-full rounded-xl border px-4 py-2.5 text-sm outline-none ${inp}`}
+                  />
+                </>
+              )}
+
+              <div className="mt-5">
+                <label className="text-xs text-slate-500 block mb-2">Tipo</label>
+                <div className="flex gap-2 flex-wrap">
+                  {ATTACH_TYPES.map((t) => (
+                    <button
+                      key={t.type}
+                      onClick={() => setAttachModal({ nodeId: attachModal.nodeId, type: t.type })}
+                      className={`flex flex-col items-center rounded-xl border p-3 w-16 transition ${
+                        attachModal.type === t.type
+                          ? "border-indigo-400 bg-indigo-500/15 text-indigo-200"
+                          : isDark
+                            ? "border-white/10 bg-white/5 hover:bg-white/10"
+                            : "border-black/10 bg-white hover:bg-slate-50"
+                      }`}
+                    >
+                      <span className="emoji text-2xl">{t.icon}</span>
+                      <span className="text-[10px] mt-1">{t.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
             </Modal>
           );
         })()}
@@ -3246,58 +3262,61 @@ export default function App() {
               size="md"
               headerIcon={<span className="emoji text-lg">📎</span>}
               footer={
-                <button onClick={() => setNodeAttachModal(null)} className={`rounded-xl border px-4 py-2 text-sm ${btn}`}>
+                <button
+                  onClick={() => setNodeAttachModal(null)}
+                  className={`rounded-xl border px-4 py-2 text-sm ${btn}`}
+                >
                   Fechar
                 </button>
               }
             >
-                <div className="space-y-2">
-                  {ATTACH_TYPES.map((cat) => {
-                    const items = node.attachments!.filter((a) => a.type === cat.type);
-                    if (items.length === 0) return null;
-                    return (
-                      <div key={cat.type}>
-                        <p className="text-[10px] uppercase tracking-[.15em] text-slate-500 mb-1">
-                          {cat.icon} {cat.label}
-                        </p>
-                        <div className="space-y-1">
-                          {items.map((a) => (
-                            <div
-                              key={a.id}
-                              className={`flex items-center justify-between rounded-lg border px-3 py-2 text-sm ${isDark ? "border-white/8 bg-white/[.03]" : "border-black/5 bg-slate-50"}`}
-                            >
-                              <div className="min-w-0 flex-1">
-                                <p className="font-medium truncate">{a.name}</p>
-                                <p
-                                  className={`text-[10px] truncate font-mono ${isDark ? "text-slate-400" : "text-slate-500"}`}
-                                >
-                                  {a.path}
-                                </p>
-                              </div>
-                              <div className="flex gap-1 ml-2">
-                                <button
-                                  onClick={() => openAttach(a)}
-                                  className="rounded-lg px-2 py-1 text-xs bg-indigo-500/20 text-indigo-300 hover:bg-indigo-500/30"
-                                >
-                                  ▶ Abrir
-                                </button>
-                                <button
-                                  onClick={() => {
-                                    removeAttachment(node.id, a.id);
-                                    setNodeAttachModal(null);
-                                  }}
-                                  className="rounded-lg px-2 py-1 text-xs text-rose-400 hover:bg-rose-500/10"
-                                >
-                                  ✕
-                                </button>
-                              </div>
+              <div className="space-y-2">
+                {ATTACH_TYPES.map((cat) => {
+                  const items = node.attachments!.filter((a) => a.type === cat.type);
+                  if (items.length === 0) return null;
+                  return (
+                    <div key={cat.type}>
+                      <p className="text-[10px] uppercase tracking-[.15em] text-slate-500 mb-1">
+                        {cat.icon} {cat.label}
+                      </p>
+                      <div className="space-y-1">
+                        {items.map((a) => (
+                          <div
+                            key={a.id}
+                            className={`flex items-center justify-between rounded-lg border px-3 py-2 text-sm ${isDark ? "border-white/8 bg-white/[.03]" : "border-black/5 bg-slate-50"}`}
+                          >
+                            <div className="min-w-0 flex-1">
+                              <p className="font-medium truncate">{a.name}</p>
+                              <p
+                                className={`text-[10px] truncate font-mono ${isDark ? "text-slate-400" : "text-slate-500"}`}
+                              >
+                                {a.path}
+                              </p>
                             </div>
-                          ))}
-                        </div>
+                            <div className="flex gap-1 ml-2">
+                              <button
+                                onClick={() => openAttach(a)}
+                                className="rounded-lg px-2 py-1 text-xs bg-indigo-500/20 text-indigo-300 hover:bg-indigo-500/30"
+                              >
+                                ▶ Abrir
+                              </button>
+                              <button
+                                onClick={() => {
+                                  removeAttachment(node.id, a.id);
+                                  setNodeAttachModal(null);
+                                }}
+                                className="rounded-lg px-2 py-1 text-xs text-rose-400 hover:bg-rose-500/10"
+                              >
+                                ✕
+                              </button>
+                            </div>
+                          </div>
+                        ))}
                       </div>
-                    );
-                  })}
-                </div>
+                    </div>
+                  );
+                })}
+              </div>
             </Modal>
           );
         })()}
@@ -3359,38 +3378,38 @@ export default function App() {
           }
           bodyClassName=""
         >
-              {notesEditMode ? (
-                <textarea
-                  autoFocus
-                  value={selected.markdown || ""}
-                  onChange={(ev) => updateNodeFn(selected.id, { markdown: ev.target.value })}
-                  placeholder="Escreva sua nota aqui..."
-                  className={`w-full h-full min-h-[280px] px-5 py-4 text-sm leading-relaxed resize-none outline-none bg-transparent ${isDark ? "text-slate-200 placeholder:text-slate-600" : "text-slate-800 placeholder:text-slate-400"}`}
-                />
-              ) : selected.markdown ? (
-                <div className="px-5 py-4">
-                  {selected.markdown.split("\n").map((line, i) =>
-                    line.trim() === "" ? (
-                      <div key={i} className="h-3" />
-                    ) : (
-                      <p key={i} className={`text-sm leading-relaxed ${isDark ? "text-slate-200" : "text-slate-800"}`}>
-                        {line}
-                      </p>
-                    ),
-                  )}
-                </div>
-              ) : (
-                <div className="flex flex-col items-center justify-center py-16 gap-3">
-                  <span className="text-4xl opacity-20">📝</span>
-                  <p className={`text-sm ${isDark ? "text-slate-500" : "text-slate-400"}`}>Nenhuma nota ainda</p>
-                  <button
-                    onClick={() => setNotesEditMode(true)}
-                    className="rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white px-4 py-2 text-xs font-medium transition shadow shadow-indigo-500/30"
-                  >
-                    + Adicionar nota
-                  </button>
-                </div>
+          {notesEditMode ? (
+            <textarea
+              autoFocus
+              value={selected.markdown || ""}
+              onChange={(ev) => updateNodeFn(selected.id, { markdown: ev.target.value })}
+              placeholder="Escreva sua nota aqui..."
+              className={`w-full h-full min-h-[280px] px-5 py-4 text-sm leading-relaxed resize-none outline-none bg-transparent ${isDark ? "text-slate-200 placeholder:text-slate-600" : "text-slate-800 placeholder:text-slate-400"}`}
+            />
+          ) : selected.markdown ? (
+            <div className="px-5 py-4">
+              {selected.markdown.split("\n").map((line, i) =>
+                line.trim() === "" ? (
+                  <div key={i} className="h-3" />
+                ) : (
+                  <p key={i} className={`text-sm leading-relaxed ${isDark ? "text-slate-200" : "text-slate-800"}`}>
+                    {line}
+                  </p>
+                ),
               )}
+            </div>
+          ) : (
+            <div className="flex flex-col items-center justify-center py-16 gap-3">
+              <span className="text-4xl opacity-20">📝</span>
+              <p className={`text-sm ${isDark ? "text-slate-500" : "text-slate-400"}`}>Nenhuma nota ainda</p>
+              <button
+                onClick={() => setNotesEditMode(true)}
+                className="rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white px-4 py-2 text-xs font-medium transition shadow shadow-indigo-500/30"
+              >
+                + Adicionar nota
+              </button>
+            </div>
+          )}
         </Modal>
       )}
 
@@ -3460,97 +3479,96 @@ export default function App() {
               }
               bodyClassName=""
             >
+              {/* Progress bar */}
+              {list.length > 0 && (
+                <div className={`px-5 pt-3 pb-2`}>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className={`text-[11px] font-medium ${isDark ? "text-slate-400" : "text-slate-500"}`}>
+                      {done} de {list.length} concluído{done !== 1 ? "s" : ""}
+                    </span>
+                    <span
+                      className={`text-[11px] font-bold ${pct === 100 ? "text-emerald-400" : isDark ? "text-slate-400" : "text-slate-500"}`}
+                    >
+                      {pct}%
+                    </span>
+                  </div>
+                  <div className={`h-1.5 w-full rounded-full ${isDark ? "bg-white/8" : "bg-black/8"}`}>
+                    <div
+                      className={`h-full rounded-full transition-all duration-500 ${pct === 100 ? "bg-emerald-400" : "bg-indigo-400"}`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                </div>
+              )}
 
-                {/* Progress bar */}
-                {list.length > 0 && (
-                  <div className={`px-5 pt-3 pb-2`}>
-                    <div className="flex items-center justify-between mb-1.5">
-                      <span className={`text-[11px] font-medium ${isDark ? "text-slate-400" : "text-slate-500"}`}>
-                        {done} de {list.length} concluído{done !== 1 ? "s" : ""}
-                      </span>
-                      <span
-                        className={`text-[11px] font-bold ${pct === 100 ? "text-emerald-400" : isDark ? "text-slate-400" : "text-slate-500"}`}
-                      >
-                        {pct}%
-                      </span>
-                    </div>
-                    <div className={`h-1.5 w-full rounded-full ${isDark ? "bg-white/8" : "bg-black/8"}`}>
+              {/* Items */}
+              <div className="flex-1 min-h-0 overflow-y-auto custom-scroll px-3 py-2">
+                {list.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center py-10 gap-2">
+                    <span className="text-3xl opacity-20">☑</span>
+                    <p className={`text-sm ${isDark ? "text-slate-500" : "text-slate-400"}`}>Nenhum item ainda</p>
+                  </div>
+                ) : (
+                  <div className="space-y-1">
+                    {list.map((c, i) => (
                       <div
-                        className={`h-full rounded-full transition-all duration-500 ${pct === 100 ? "bg-emerald-400" : "bg-indigo-400"}`}
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
+                        key={i}
+                        className={`group flex items-center gap-3 rounded-xl px-3 py-2.5 transition ${isDark ? "hover:bg-white/4" : "hover:bg-black/3"}`}
+                      >
+                        <button
+                          onClick={() => toggleItem(i)}
+                          className={`shrink-0 w-5 h-5 rounded-md border-2 flex items-center justify-center transition ${
+                            c.done
+                              ? "bg-emerald-500 border-emerald-500 text-white"
+                              : isDark
+                                ? "border-white/20 hover:border-indigo-400"
+                                : "border-black/20 hover:border-indigo-500"
+                          }`}
+                        >
+                          {c.done && <span className="text-[10px] font-bold">✓</span>}
+                        </button>
+                        <span
+                          className={`flex-1 text-sm leading-snug ${c.done ? "line-through " + (isDark ? "text-slate-500" : "text-slate-400") : ""}`}
+                        >
+                          {c.text}
+                        </span>
+                        <button
+                          onClick={() => removeItem(i)}
+                          className={`opacity-0 group-hover:opacity-100 text-xs transition rounded px-1 py-0.5 ${isDark ? "text-slate-500 hover:text-rose-400" : "text-slate-400 hover:text-rose-500"}`}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    ))}
                   </div>
                 )}
+              </div>
 
-                {/* Items */}
-                <div className="flex-1 min-h-0 overflow-y-auto custom-scroll px-3 py-2">
-                  {list.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center py-10 gap-2">
-                      <span className="text-3xl opacity-20">☑</span>
-                      <p className={`text-sm ${isDark ? "text-slate-500" : "text-slate-400"}`}>Nenhum item ainda</p>
-                    </div>
-                  ) : (
-                    <div className="space-y-1">
-                      {list.map((c, i) => (
-                        <div
-                          key={i}
-                          className={`group flex items-center gap-3 rounded-xl px-3 py-2.5 transition ${isDark ? "hover:bg-white/4" : "hover:bg-black/3"}`}
-                        >
-                          <button
-                            onClick={() => toggleItem(i)}
-                            className={`shrink-0 w-5 h-5 rounded-md border-2 flex items-center justify-center transition ${
-                              c.done
-                                ? "bg-emerald-500 border-emerald-500 text-white"
-                                : isDark
-                                  ? "border-white/20 hover:border-indigo-400"
-                                  : "border-black/20 hover:border-indigo-500"
-                            }`}
-                          >
-                            {c.done && <span className="text-[10px] font-bold">✓</span>}
-                          </button>
-                          <span
-                            className={`flex-1 text-sm leading-snug ${c.done ? "line-through " + (isDark ? "text-slate-500" : "text-slate-400") : ""}`}
-                          >
-                            {c.text}
-                          </span>
-                          <button
-                            onClick={() => removeItem(i)}
-                            className={`opacity-0 group-hover:opacity-100 text-xs transition rounded px-1 py-0.5 ${isDark ? "text-slate-500 hover:text-rose-400" : "text-slate-400 hover:text-rose-500"}`}
-                          >
-                            ✕
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Add item */}
-                <div className={`px-4 py-3 border-t ${isDark ? "border-white/8" : "border-black/8"}`}>
-                  <form
-                    onSubmit={(ev) => {
-                      ev.preventDefault();
-                      addItem();
-                    }}
-                    className="flex gap-2"
+              {/* Add item */}
+              <div className={`px-4 py-3 border-t ${isDark ? "border-white/8" : "border-black/8"}`}>
+                <form
+                  onSubmit={(ev) => {
+                    ev.preventDefault();
+                    addItem();
+                  }}
+                  className="flex gap-2"
+                >
+                  <input
+                    autoFocus={list.length === 0}
+                    value={newCheckItem}
+                    onChange={(ev) => setNewCheckItem(ev.target.value)}
+                    placeholder="Adicionar item…"
+                    className={`flex-1 rounded-xl border px-3 py-2 text-sm outline-none ${inp}`}
+                  />
+                  <button
+                    type="submit"
+                    disabled={!newCheckItem.trim()}
+                    className="rounded-xl bg-indigo-500 hover:bg-indigo-400 disabled:opacity-40 text-white px-3 py-2 text-sm font-medium transition"
                   >
-                    <input
-                      autoFocus={list.length === 0}
-                      value={newCheckItem}
-                      onChange={(ev) => setNewCheckItem(ev.target.value)}
-                      placeholder="Adicionar item…"
-                      className={`flex-1 rounded-xl border px-3 py-2 text-sm outline-none ${inp}`}
-                    />
-                    <button
-                      type="submit"
-                      disabled={!newCheckItem.trim()}
-                      className="rounded-xl bg-indigo-500 hover:bg-indigo-400 disabled:opacity-40 text-white px-3 py-2 text-sm font-medium transition"
-                    >
-                      +
-                    </button>
-                  </form>
-                </div>
+                    +
+                  </button>
+                </form>
+              </div>
             </Modal>
           );
         })()}
@@ -3566,8 +3584,7 @@ export default function App() {
         headerIcon={<Icon name="sparkles" size={18} className="mt-0.5 shrink-0 text-indigo-400" />}
         footer={
           <p className={`mr-auto text-xs ${isDark ? "text-slate-500" : "text-slate-400"}`}>
-            Modelo atual do mapa:{" "}
-            <span className="font-semibold text-indigo-400">{templateLabel(map.template)}</span>
+            Modelo atual do mapa: <span className="font-semibold text-indigo-400">{templateLabel(map.template)}</span>
             {activePreset ? <> · organizado como {activePreset.label}</> : null}
           </p>
         }
@@ -3607,168 +3624,180 @@ export default function App() {
         headerIcon={<Icon name="palette" size={18} className="mt-0.5 shrink-0 text-indigo-400" />}
         bodyClassName="overflow-y-auto custom-scroll"
       >
-            {/* Live preview strip */}
+        {/* Live preview strip */}
+        <div
+          className="relative h-24 shrink-0 overflow-hidden"
+          aria-hidden="true"
+          style={{
+            backgroundColor: isDark ? background.baseDark : background.baseLight,
+            backgroundImage:
+              `radial-gradient(ellipse at 20% 50%, ${background.glowA}, transparent 55%), ` +
+              `radial-gradient(ellipse at 80% 50%, ${background.glowB}, transparent 50%), ` +
+              (background.glowC ? `radial-gradient(ellipse at 50% 10%, ${background.glowC}, transparent 50%)` : ""),
+          }}
+        >
+          {background.pattern && background.pattern !== "none" && (
             <div
-              className="relative h-24 shrink-0 overflow-hidden"
-              aria-hidden="true"
+              className="absolute inset-0 opacity-[0.14]"
               style={{
-                backgroundColor: isDark ? background.baseDark : background.baseLight,
-                backgroundImage:
-                  `radial-gradient(ellipse at 20% 50%, ${background.glowA}, transparent 55%), ` +
-                  `radial-gradient(ellipse at 80% 50%, ${background.glowB}, transparent 50%), ` +
-                  (background.glowC ? `radial-gradient(ellipse at 50% 10%, ${background.glowC}, transparent 50%)` : ""),
+                backgroundImage: PATTERN_CSS[background.pattern],
+                backgroundSize: PATTERN_SIZES[background.pattern],
               }}
-            >
-              {background.pattern && background.pattern !== "none" && (
-                <div
-                  className="absolute inset-0 opacity-[0.14]"
-                  style={{
-                    backgroundImage: PATTERN_CSS[background.pattern],
-                    backgroundSize: PATTERN_SIZES[background.pattern],
-                  }}
-                />
-              )}
-            </div>
+            />
+          )}
+        </div>
 
-            <div className="p-6">
-              {/* Preset grid */}
-              <p className="text-xs font-semibold uppercase tracking-widest text-slate-500 mb-3">Temas</p>
-              <div className="grid grid-cols-3 gap-2.5 md:grid-cols-5">
-                {BACKGROUND_PRESETS.map((preset) => (
-                  <button
-                    key={preset.name}
-                    onClick={() => applyBackground(preset)}
-                    className={`group overflow-hidden rounded-2xl border transition-all ${background.name === preset.name ? "border-indigo-400 ring-2 ring-indigo-400/30 scale-[1.03]" : isDark ? "border-white/10 hover:border-white/25 hover:scale-[1.02]" : "border-black/10 hover:border-black/20 hover:scale-[1.02]"}`}
-                  >
+        <div className="p-6">
+          {/* Preset grid */}
+          <p className="text-xs font-semibold uppercase tracking-widest text-slate-500 mb-3">Temas</p>
+          <div className="grid grid-cols-3 gap-2.5 md:grid-cols-5">
+            {BACKGROUND_PRESETS.map((preset) => (
+              <button
+                key={preset.name}
+                onClick={() => applyBackground(preset)}
+                className={`group overflow-hidden rounded-2xl border transition-all ${background.name === preset.name ? "border-indigo-400 ring-2 ring-indigo-400/30 scale-[1.03]" : isDark ? "border-white/10 hover:border-white/25 hover:scale-[1.02]" : "border-black/10 hover:border-black/20 hover:scale-[1.02]"}`}
+              >
+                <div
+                  className="h-16 w-full relative overflow-hidden"
+                  style={{
+                    backgroundColor: isDark ? preset.baseDark : preset.baseLight,
+                    backgroundImage:
+                      `radial-gradient(ellipse at 25% 30%, ${preset.glowA}, transparent 55%), ` +
+                      `radial-gradient(ellipse at 80% 75%, ${preset.glowB}, transparent 50%), ` +
+                      (preset.glowC ? `radial-gradient(ellipse at 65% 15%, ${preset.glowC}, transparent 50%)` : ""),
+                  }}
+                >
+                  {preset.pattern && preset.pattern !== "none" && (
                     <div
-                      className="h-16 w-full relative overflow-hidden"
+                      className="absolute inset-0 opacity-[0.18]"
                       style={{
-                        backgroundColor: isDark ? preset.baseDark : preset.baseLight,
-                        backgroundImage:
-                          `radial-gradient(ellipse at 25% 30%, ${preset.glowA}, transparent 55%), ` +
-                          `radial-gradient(ellipse at 80% 75%, ${preset.glowB}, transparent 50%), ` +
-                          (preset.glowC ? `radial-gradient(ellipse at 65% 15%, ${preset.glowC}, transparent 50%)` : ""),
+                        backgroundImage: PATTERN_CSS[preset.pattern],
+                        backgroundSize: PATTERN_SIZES[preset.pattern],
                       }}
-                    >
-                      {preset.pattern && preset.pattern !== "none" && (
-                        <div
-                          className="absolute inset-0 opacity-[0.18]"
-                          style={{
-                            backgroundImage: PATTERN_CSS[preset.pattern],
-                            backgroundSize: PATTERN_SIZES[preset.pattern],
-                          }}
-                        />
-                      )}
-                      {/* Badges */}
-                      <div className="absolute bottom-1 right-1 flex gap-1">
-                        {preset.animated && (
-                          <span className="rounded text-[9px] px-1 bg-white/20 text-white/90 backdrop-blur-sm">
-                            ✦ anim
-                          </span>
-                        )}
-                        {preset.pattern && preset.pattern !== "none" && (
-                          <span className="rounded text-[9px] px-1 bg-white/20 text-white/90 backdrop-blur-sm">
-                            {preset.pattern}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <div className={`px-2 py-1.5 ${isDark ? "bg-white/[.03]" : "bg-slate-50"}`}>
-                      <p className="text-xs font-semibold truncate">{preset.name}</p>
-                    </div>
+                    />
+                  )}
+                  {/* Badges */}
+                  <div className="absolute bottom-1 right-1 flex gap-1">
+                    {preset.animated && (
+                      <span className="rounded text-[9px] px-1 bg-white/20 text-white/90 backdrop-blur-sm">✦ anim</span>
+                    )}
+                    {preset.pattern && preset.pattern !== "none" && (
+                      <span className="rounded text-[9px] px-1 bg-white/20 text-white/90 backdrop-blur-sm">
+                        {preset.pattern}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div className={`px-2 py-1.5 ${isDark ? "bg-white/[.03]" : "bg-slate-50"}`}>
+                  <p className="text-xs font-semibold truncate">{preset.name}</p>
+                </div>
+              </button>
+            ))}
+          </div>
+
+          {/* Pattern & animation toggles */}
+          <div className="mt-5 grid grid-cols-2 gap-3">
+            <div
+              className={`rounded-2xl border p-4 ${isDark ? "border-white/10 bg-white/[.03]" : "border-black/10 bg-slate-50"}`}
+            >
+              <p className="text-xs font-semibold uppercase tracking-widest text-slate-500 mb-3">Padrão de grade</p>
+              <div className="flex gap-2 flex-wrap">
+                {(["none", "grid", "dots", "hex", "crosshatch"] as const).map((p) => (
+                  <button
+                    key={p}
+                    onClick={() => applyBackground((b) => ({ ...b, name: "Personalizado", pattern: p }))}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-medium border transition ${background.pattern === p ? "border-indigo-400 bg-indigo-500/20 text-indigo-300" : isDark ? "border-white/10 bg-white/5 hover:bg-white/10 text-slate-300" : "border-black/10 bg-white hover:bg-slate-100 text-slate-700"}`}
+                  >
+                    {p === "none"
+                      ? "Nenhum"
+                      : p === "grid"
+                        ? "Grade"
+                        : p === "dots"
+                          ? "Pontos"
+                          : p === "hex"
+                            ? "Hexágono"
+                            : "Xadrez"}
                   </button>
                 ))}
               </div>
-
-              {/* Pattern & animation toggles */}
-              <div className="mt-5 grid grid-cols-2 gap-3">
-                <div
-                  className={`rounded-2xl border p-4 ${isDark ? "border-white/10 bg-white/[.03]" : "border-black/10 bg-slate-50"}`}
-                >
-                  <p className="text-xs font-semibold uppercase tracking-widest text-slate-500 mb-3">Padrão de grade</p>
-                  <div className="flex gap-2 flex-wrap">
-                    {(["none", "grid", "dots", "hex", "crosshatch"] as const).map((p) => (
-                      <button
-                        key={p}
-                        onClick={() => applyBackground((b) => ({ ...b, name: "Personalizado", pattern: p }))}
-                        className={`rounded-lg px-3 py-1.5 text-xs font-medium border transition ${background.pattern === p ? "border-indigo-400 bg-indigo-500/20 text-indigo-300" : isDark ? "border-white/10 bg-white/5 hover:bg-white/10 text-slate-300" : "border-black/10 bg-white hover:bg-slate-100 text-slate-700"}`}
-                      >
-                        {p === "none"
-                          ? "Nenhum"
-                          : p === "grid"
-                            ? "Grade"
-                            : p === "dots"
-                              ? "Pontos"
-                              : p === "hex"
-                                ? "Hexágono"
-                                : "Xadrez"}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div
-                  className={`rounded-2xl border p-4 ${isDark ? "border-white/10 bg-white/[.03]" : "border-black/10 bg-slate-50"}`}
-                >
-                  <p className="text-xs font-semibold uppercase tracking-widest text-slate-500 mb-3">Animação</p>
-                  <button
-                    onClick={() => applyBackground((b) => ({ ...b, name: "Personalizado", animated: !b.animated }))}
-                    className={`rounded-xl border px-4 py-2 text-sm font-medium transition w-full ${background.animated ? "border-indigo-400 bg-indigo-500/20 text-indigo-300" : isDark ? "border-white/10 bg-white/5 text-slate-300 hover:bg-white/10" : "border-black/10 bg-white text-slate-700 hover:bg-slate-100"}`}
-                  >
-                    {background.animated ? "✦ Ativada — aurora suave" : "○ Desativada — estático"}
-                  </button>
-                </div>
-              </div>
-
-              {/* Custom colors */}
-              <div
-                className={`mt-3 rounded-2xl border p-4 ${isDark ? "border-white/10 bg-white/[.03]" : "border-black/10 bg-slate-50"}`}
-              >
-                <p className="text-xs font-semibold uppercase tracking-widest text-slate-500 mb-3">
-                  Cores personalizadas
-                </p>
-                <div className="grid grid-cols-3 gap-3 md:grid-cols-6">
-                  <ColorInput
-                    label="Base"
-                    value={background.baseDark}
-                    onChange={(v) => applyBackground((b) => ({ ...b, name: "Personalizado", baseDark: v }))}
-                  />
-                  <ColorInput
-                    label="Base clara"
-                    value={background.baseLight}
-                    onChange={(v) => applyBackground((b) => ({ ...b, name: "Personalizado", baseLight: v }))}
-                  />
-                  <ColorInput
-                    label="Brilho A"
-                    value={rgbaToHex(background.glowA)}
-                    onChange={(v) =>
-                      applyBackground((b) => ({ ...b, name: "Personalizado", glowA: hexToRgba(v, 0.65) }))
-                    }
-                  />
-                  <ColorInput
-                    label="Brilho B"
-                    value={rgbaToHex(background.glowB)}
-                    onChange={(v) =>
-                      applyBackground((b) => ({ ...b, name: "Personalizado", glowB: hexToRgba(v, 0.55) }))
-                    }
-                  />
-                  <ColorInput
-                    label="Brilho C"
-                    value={rgbaToHex(background.glowC ?? "#000000")}
-                    onChange={(v) =>
-                      applyBackground((b) => ({ ...b, name: "Personalizado", glowC: hexToRgba(v, 0.4) }))
-                    }
-                  />
-                  <ColorInput
-                    label="Brilho D"
-                    value={rgbaToHex(background.glowD ?? "#000000")}
-                    onChange={(v) =>
-                      applyBackground((b) => ({ ...b, name: "Personalizado", glowD: hexToRgba(v, 0.3) }))
-                    }
-                  />
-                </div>
-              </div>
             </div>
+
+            <div
+              className={`rounded-2xl border p-4 ${isDark ? "border-white/10 bg-white/[.03]" : "border-black/10 bg-slate-50"}`}
+            >
+              <p className="text-xs font-semibold uppercase tracking-widest text-slate-500 mb-3">Animação</p>
+              <button
+                onClick={() => applyBackground((b) => ({ ...b, name: "Personalizado", animated: !b.animated }))}
+                className={`rounded-xl border px-4 py-2 text-sm font-medium transition w-full ${background.animated ? "border-indigo-400 bg-indigo-500/20 text-indigo-300" : isDark ? "border-white/10 bg-white/5 text-slate-300 hover:bg-white/10" : "border-black/10 bg-white text-slate-700 hover:bg-slate-100"}`}
+              >
+                {background.animated ? "✦ Ativada — aurora suave" : "○ Desativada — estático"}
+              </button>
+            </div>
+          </div>
+
+          {/* Custom colors */}
+          <div
+            className={`mt-3 rounded-2xl border p-4 ${isDark ? "border-white/10 bg-white/[.03]" : "border-black/10 bg-slate-50"}`}
+          >
+            <p className="text-xs font-semibold uppercase tracking-widest text-slate-500 mb-3">Cores personalizadas</p>
+            <div className="grid grid-cols-3 gap-3 md:grid-cols-6">
+              <ColorInput
+                label="Base"
+                value={background.baseDark}
+                onChange={(v) => applyBackground((b) => ({ ...b, name: "Personalizado", baseDark: v }))}
+              />
+              <ColorInput
+                label="Base clara"
+                value={background.baseLight}
+                onChange={(v) => applyBackground((b) => ({ ...b, name: "Personalizado", baseLight: v }))}
+              />
+              <ColorInput
+                label="Brilho A"
+                value={rgbaToHex(background.glowA)}
+                onChange={(v) => applyBackground((b) => ({ ...b, name: "Personalizado", glowA: hexToRgba(v, 0.65) }))}
+              />
+              <ColorInput
+                label="Brilho B"
+                value={rgbaToHex(background.glowB)}
+                onChange={(v) => applyBackground((b) => ({ ...b, name: "Personalizado", glowB: hexToRgba(v, 0.55) }))}
+              />
+              <ColorInput
+                label="Brilho C"
+                value={rgbaToHex(background.glowC ?? "#000000")}
+                onChange={(v) => applyBackground((b) => ({ ...b, name: "Personalizado", glowC: hexToRgba(v, 0.4) }))}
+              />
+              <ColorInput
+                label="Brilho D"
+                value={rgbaToHex(background.glowD ?? "#000000")}
+                onChange={(v) => applyBackground((b) => ({ ...b, name: "Personalizado", glowD: hexToRgba(v, 0.3) }))}
+              />
+            </div>
+          </div>
+        </div>
+      </Modal>
+
+      {/* ─── ATALHOS ────────────────────────────────── */}
+      <Modal
+        open={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
+        title="Atalhos"
+        description="Teclas do editor"
+        isDark={isDark}
+        size="xl"
+        headerIcon={<Icon name="keyboard" size={18} className="mt-0.5 shrink-0 text-indigo-400" />}
+      >
+        <ul className="grid gap-x-8 gap-y-2.5 sm:grid-cols-2">
+          {SHORTCUTS.map((shortcut) => (
+            <li key={shortcut.action} className="flex items-center justify-between gap-3 text-sm">
+              <span className={isDark ? "text-slate-300" : "text-slate-600"}>{shortcut.action}</span>
+              <kbd
+                className={`shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[11px] ${isDark ? "border-white/10 bg-white/5 text-slate-300" : "border-black/10 bg-slate-100 text-slate-600"}`}
+              >
+                {shortcut.keys}
+              </kbd>
+            </li>
+          ))}
+        </ul>
       </Modal>
 
       {/* ─── CONFIRMAÇÃO / AVISOS ───────────────────── */}

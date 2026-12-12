@@ -68,3 +68,10 @@ export function shapeClass(s: NodeShape) {
       return "rounded-2xl";
   }
 }
+
+/** Fundo do bloco de ícone do nó (gradiente por tom; transparente = sem fundo). */
+export function iconBg(tone: number, isDark: boolean) {
+  const t = TONES[tone % TONES.length];
+  if (!t) return isDark ? "bg-white/8 border border-white/20 backdrop-blur-sm" : "bg-black/5 border border-black/12";
+  return `bg-gradient-to-br ${t}`;
+}

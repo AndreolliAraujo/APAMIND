@@ -20,6 +20,13 @@ button {
   font: inherit;
 }
 
+/* Anel de foco único do app: o padrão do navegador (laranja no Chromium) destoava
+   da paleta e aparecia justamente nos diálogos, que focam o primeiro controle. */
+:where(button, [role="button"], input, textarea, select, a, [tabindex]):focus-visible {
+  outline: 2px solid rgba(129, 140, 248, 0.75);
+  outline-offset: 2px;
+}
+
 /* Garante que emojis sejam renderizados em cor mesmo dentro de elementos
    estilizados, evitando glifos pretos/quadrados em ambientes WebView2 */
 .emoji,

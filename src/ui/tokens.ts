@@ -45,7 +45,8 @@ export function dividerClass(dark: VisualMode): string {
 }
 
 /** Fundo do overlay atrás de um diálogo. */
-export const modalBackdropClass = "fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4";
+export const modalBackdropClass =
+  "fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4";
 
 /** Botão primário (gradiente da marca). */
 export const primaryButtonClass =

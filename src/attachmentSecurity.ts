@@ -121,8 +121,11 @@ export function validateAttachmentTarget(raw: string, allowWebUrl: boolean): Att
   const { value, quoted } = splitAttachmentInput(raw);
   if (!value || value.includes("\0")) return { kind: "invalid", reason: "Caminho vazio ou inválido." };
   if (WINDOWS_UNC_PATH.test(value)) return { kind: "invalid", reason: "Caminhos de rede não são permitidos." };
-  const webAddress =
-    /^https?:\/\//i.test(value) ? value : allowWebUrl && !quoted ? normalizeSchemeLessWebAddress(value) : null;
+  const webAddress = /^https?:\/\//i.test(value)
+    ? value
+    : allowWebUrl && !quoted
+      ? normalizeSchemeLessWebAddress(value)
+      : null;
   if (/^https?:\/\//i.test(value) && !allowWebUrl) {
     return { kind: "invalid", reason: "URLs só são permitidas em anexos do tipo URL." };
   }
