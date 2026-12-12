@@ -26,6 +26,7 @@ import { edgePath } from "./core/geometry";
 import { edgeAnchors, nodeBox } from "./core/nodeMetrics";
 import { TONES, TONE_HEX, iconBg } from "./ui/theme";
 import { createMap } from "./core/templates";
+import { indentOutlineNode, insertOutlineSibling, moveOutlineNode, outdentOutlineNode } from "./core/outline";
 import { PRESETS, presetById, presetDecoration, presetEdgePath, timelineAxisY } from "./core/presets";
 import { PresetPreview } from "./components/PresetPreview";
 import { TemplatePreview } from "./components/TemplatePreview";
@@ -99,6 +100,7 @@ import { CloseFailureDialog, ColorInput, CtxBtn } from "./components/AppControls
 import { AttachmentInsertDialog, NodeAttachmentsDialog } from "./components/AttachmentDialogs";
 import { NodeView, type NodeActions } from "./components/NodeView";
 import { NodeToolbar } from "./components/NodeToolbar";
+import { OutlineView } from "./components/OutlineView";
 import { Inspector } from "./components/Inspector";
 import { Sidebar } from "./components/Sidebar";
 import { RecoveryDialog } from "./components/RecoveryDialog";
@@ -153,6 +155,7 @@ const SHORTCUTS: { keys: string; action: string }[] = [
   { keys: "Ctrl+N", action: "Notas do nó" },
   { keys: "Ctrl+L", action: "Inserir link/anexo" },
   { keys: "Ctrl+/", action: "Mostrar/ocultar atalhos" },
+  { keys: "Ctrl+Shift+E", action: "Alternar mapa / estrutura" },
   { keys: "F", action: "Ajustar o mapa à tela" },
 ];
 
@@ -356,6 +359,11 @@ export default function App() {
     }
   }, [map.id, map.collapsedIds]);
 
+  // Trocar de mapa volta ao canvas: a estrutura lida é sempre a do mapa aberto.
+  useEffect(() => {
+    setView("map");
+  }, [map.id]);
+
   // Drag / connect
   const dragRef = useRef<DragInfo>(null);
   const [connectLine, setConnectLine] = useState<{ sourceId: string; mx: number; my: number } | null>(null);
@@ -374,6 +382,9 @@ export default function App() {
   const [draftBlank, setDraftBlank] = useState(false);
   const [showExport, setShowExport] = useState(false);
   const [showImport, setShowImport] = useState(false);
+  // Visão ativa: mapa (canvas) ou estrutura (outline). Preferência de sessão —
+  // não entra no workspace, então mapa antigo continua abrindo igual.
+  const [view, setView] = useState<"map" | "outline">("map");
 
   // UI states
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -1500,6 +1511,37 @@ export default function App() {
     };
   }, []);
 
+  // ── Outline (visão de estrutura) ─────────────────────
+  // Trocar de visão encerra a edição inline e fecha popups do canvas: nada fica
+  // "aberto" numa tela que não está mais na frente.
+  function changeView(next: "map" | "outline") {
+    setEditId(null);
+    setCtx(null);
+    setSearchOpen(false);
+    setView(next);
+  }
+
+  // Cada operação é pura (src/core/outline.ts) e passa pelo histórico: Ctrl+Z
+  // desfaz Tab, Shift+Tab e a troca de ordem, como qualquer edição do canvas.
+  function outlineStructure(operation: (current: MMap) => MMap | null) {
+    const current = wsRef.current.maps.find((m) => m.id === wsRef.current.active);
+    if (!current) return;
+    const next = operation(current);
+    if (!next || next === current) return;
+    pushUndo();
+    updMap(() => next);
+  }
+
+  function addOutlineSibling(nodeId: string) {
+    const node = nodeMap.get(nodeId);
+    if (!node) return;
+    // Irmão nasce abaixo do atual, herda o tom do ramo e fica em edição no outline.
+    const created = mkNode("Nova ideia", "", node.x, node.y + 96, node.tone);
+    outlineStructure((current) => insertOutlineSibling(current, nodeId, created));
+    setSel(new Set([created.id]));
+    setEditId(null);
+  }
+
   // ── Keyboard shortcuts ───────────────────────────────
   // O listener é registrado uma única vez, mas sempre chama o handler do render
   // atual (via ref). Sem isso, as closures ficavam presas ao primeiro render e
@@ -1544,6 +1586,23 @@ export default function App() {
         return;
       }
       if (modalOpenRef.current) return;
+
+      // Alternador de visão. Vale nas duas telas; com diálogo aberto, não.
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "e") {
+        e.preventDefault();
+        changeView(view === "map" ? "outline" : "map");
+        return;
+      }
+      if (view === "outline") {
+        // No outline as teclas pertencem ao campo em foco (tratadas no
+        // OutlineView). Aqui sobra o Esc para voltar ao mapa quando o foco está
+        // fora de uma linha; nenhum atalho de canvas age por trás.
+        if (e.key === "Escape") {
+          e.preventDefault();
+          changeView("map");
+        }
+        return;
+      }
 
       // Edição por teclado, no padrão dos editores de mapa mental.
       if (e.key === "Tab" && !e.ctrlKey && !e.altKey && !e.metaKey) {
@@ -2090,138 +2149,167 @@ export default function App() {
               </div>
             </div>
             <div className="flex items-center gap-1.5">
-              <button
-                onClick={() => setShowLayoutModal(true)}
-                className={`hidden md:flex items-center gap-1.5 rounded-lg bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 hover:bg-indigo-500/20 px-2.5 py-1.5 text-xs transition`}
-                title="Auto-organizar"
+              {/* Alternador Mapa / Estrutura (Ctrl+Shift+E) */}
+              <div
+                role="group"
+                aria-label="Modo de visualização"
+                className={`flex items-center overflow-hidden rounded-lg border ${isDark ? "border-white/10" : "border-black/10"}`}
               >
-                <Icon name="sparkles" size={14} />
-                Organizar
-              </button>
-              <span className={`hidden sm:block w-px h-6 mx-1 ${isDark ? "bg-white/10" : "bg-black/10"}`} />
-              <button
-                onClick={focusOnSelected}
-                disabled={!selected}
-                className={`rounded-lg border px-2 py-1.5 text-xs disabled:opacity-30 ${btn}`}
-                title="Focar nó selecionado (selecione um nó primeiro)"
-                aria-label="Focar nó selecionado (selecione um nó primeiro)"
-              >
-                <Icon name="focus" />
-              </button>
-              <div className="relative">
                 <button
-                  onClick={() => {
-                    setSearchOpen((s) => !s);
-                    setSearchQuery("");
-                    setSearchIdx(0);
-                  }}
-                  className={`flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs ${btn} ${searchOpen ? "border-indigo-400 bg-indigo-500/15 text-indigo-300" : ""}`}
-                  title="Buscar nós (Ctrl+F)"
+                  onClick={() => changeView("map")}
+                  aria-pressed={view === "map"}
+                  title="Ver o mapa (Ctrl+Shift+E)"
+                  className={`px-2.5 py-1.5 text-xs transition ${view === "map" ? "bg-indigo-500/20 text-indigo-300" : isDark ? "text-slate-400 hover:bg-white/5" : "text-slate-500 hover:bg-black/5"}`}
                 >
-                  <Icon name="search" size={14} />
-                  Buscar
+                  Mapa
                 </button>
-                {searchOpen && (
-                  <div
-                    role="dialog"
-                    aria-label="Busca de nós"
-                    className={`absolute right-0 top-full mt-1 z-50 rounded-2xl border shadow-2xl p-3 flex flex-col gap-2 ${isDark ? "border-white/10 bg-slate-900/95 backdrop-blur-xl" : "border-black/10 bg-white/95 backdrop-blur-xl"}`}
-                    style={{ width: 280 }}
-                    onMouseDown={(ev) => ev.stopPropagation()}
+                <button
+                  onClick={() => changeView("outline")}
+                  aria-pressed={view === "outline"}
+                  title="Ler e editar a estrutura (Ctrl+Shift+E)"
+                  className={`border-l px-2.5 py-1.5 text-xs transition ${isDark ? "border-white/10" : "border-black/10"} ${view === "outline" ? "bg-indigo-500/20 text-indigo-300" : isDark ? "text-slate-400 hover:bg-white/5" : "text-slate-500 hover:bg-black/5"}`}
+                >
+                  Estrutura
+                </button>
+              </div>
+              {view === "map" && (
+                <button
+                  onClick={() => setShowLayoutModal(true)}
+                  className={`hidden md:flex items-center gap-1.5 rounded-lg bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 hover:bg-indigo-500/20 px-2.5 py-1.5 text-xs transition`}
+                  title="Auto-organizar"
+                >
+                  <Icon name="sparkles" size={14} />
+                  Organizar
+                </button>
+              )}
+              <span className={`hidden sm:block w-px h-6 mx-1 ${isDark ? "bg-white/10" : "bg-black/10"}`} />
+              {view === "map" && (
+                <button
+                  onClick={focusOnSelected}
+                  disabled={!selected}
+                  className={`rounded-lg border px-2 py-1.5 text-xs disabled:opacity-30 ${btn}`}
+                  title="Focar nó selecionado (selecione um nó primeiro)"
+                  aria-label="Focar nó selecionado (selecione um nó primeiro)"
+                >
+                  <Icon name="focus" />
+                </button>
+              )}
+              {view === "map" && (
+                <div className="relative">
+                  <button
+                    onClick={() => {
+                      setSearchOpen((s) => !s);
+                      setSearchQuery("");
+                      setSearchIdx(0);
+                    }}
+                    className={`flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs ${btn} ${searchOpen ? "border-indigo-400 bg-indigo-500/15 text-indigo-300" : ""}`}
+                    title="Buscar nós (Ctrl+F)"
                   >
-                    <div className="flex items-center gap-2">
-                      <input
-                        autoFocus
-                        value={searchQuery}
-                        onChange={(ev) => {
-                          setSearchQuery(ev.target.value);
-                          setSearchIdx(0);
-                        }}
-                        onKeyDown={(ev) => {
-                          if (ev.key === "Escape") {
+                    <Icon name="search" size={14} />
+                    Buscar
+                  </button>
+                  {searchOpen && (
+                    <div
+                      role="dialog"
+                      aria-label="Busca de nós"
+                      className={`absolute right-0 top-full mt-1 z-50 rounded-2xl border shadow-2xl p-3 flex flex-col gap-2 ${isDark ? "border-white/10 bg-slate-900/95 backdrop-blur-xl" : "border-black/10 bg-white/95 backdrop-blur-xl"}`}
+                      style={{ width: 280 }}
+                      onMouseDown={(ev) => ev.stopPropagation()}
+                    >
+                      <div className="flex items-center gap-2">
+                        <input
+                          autoFocus
+                          value={searchQuery}
+                          onChange={(ev) => {
+                            setSearchQuery(ev.target.value);
+                            setSearchIdx(0);
+                          }}
+                          onKeyDown={(ev) => {
+                            if (ev.key === "Escape") {
+                              setSearchOpen(false);
+                              setSearchQuery("");
+                            }
+                            if (ev.key === "Enter" && searchResults.length > 0) {
+                              const next = (searchIdx + 1) % searchResults.length;
+                              setSearchIdx(next);
+                              setSel(new Set([searchResults[next].id]));
+                              setInspectorOpen(false);
+                              const r = canvasRef.current?.getBoundingClientRect();
+                              if (r)
+                                setVp({
+                                  x: r.width / 2 - searchResults[next].x * 1.2,
+                                  y: r.height / 2 - searchResults[next].y * 1.2,
+                                  zoom: 1.2,
+                                });
+                            }
+                          }}
+                          placeholder="Buscar nos nós…"
+                          className={`flex-1 rounded-xl border px-3 py-1.5 text-sm outline-none ${inp}`}
+                        />
+                        <button
+                          onMouseDown={(ev) => {
+                            ev.preventDefault();
+                            ev.stopPropagation();
+                          }}
+                          onClick={() => {
                             setSearchOpen(false);
                             setSearchQuery("");
-                          }
-                          if (ev.key === "Enter" && searchResults.length > 0) {
-                            const next = (searchIdx + 1) % searchResults.length;
-                            setSearchIdx(next);
-                            setSel(new Set([searchResults[next].id]));
-                            setInspectorOpen(false);
-                            const r = canvasRef.current?.getBoundingClientRect();
-                            if (r)
-                              setVp({
-                                x: r.width / 2 - searchResults[next].x * 1.2,
-                                y: r.height / 2 - searchResults[next].y * 1.2,
-                                zoom: 1.2,
-                              });
-                          }
-                        }}
-                        placeholder="Buscar nos nós…"
-                        className={`flex-1 rounded-xl border px-3 py-1.5 text-sm outline-none ${inp}`}
-                      />
-                      <button
-                        onMouseDown={(ev) => {
-                          ev.preventDefault();
-                          ev.stopPropagation();
-                        }}
-                        onClick={() => {
-                          setSearchOpen(false);
-                          setSearchQuery("");
-                          setSearchIdx(0);
-                        }}
-                        className={`rounded-lg border px-2 py-1.5 text-xs ${btn}`}
-                        aria-label="Fechar busca"
-                      >
-                        <Icon name="close" size={14} />
-                      </button>
-                    </div>
-                    {searchQuery.trim() && (
-                      <div className="max-h-52 overflow-y-auto custom-scroll space-y-0.5">
-                        {searchResults.length === 0 ? (
-                          <p className="text-xs text-slate-500 px-2 py-1">Nenhum resultado</p>
-                        ) : (
-                          searchResults.map((n, i) => (
-                            <button
-                              key={n.id}
-                              onMouseDown={(ev) => {
-                                ev.preventDefault();
-                                ev.stopPropagation();
-                              }}
-                              onClick={() => {
-                                setSel(new Set([n.id]));
-                                setInspectorOpen(false);
-                                const r = canvasRef.current?.getBoundingClientRect();
-                                if (r) setVp({ x: r.width / 2 - n.x * 1.2, y: r.height / 2 - n.y * 1.2, zoom: 1.2 });
-                                setSearchOpen(false);
-                                setSearchQuery("");
-                                setSearchIdx(0);
-                              }}
-                              className={`w-full text-left rounded-xl px-3 py-2 text-sm transition ${
-                                i === searchIdx
-                                  ? "bg-indigo-500/20 text-indigo-300 border border-indigo-500/30"
-                                  : isDark
-                                    ? "hover:bg-white/5 text-slate-300"
-                                    : "hover:bg-slate-100 text-slate-700"
-                              }`}
-                            >
-                              <span className="font-medium truncate block">
-                                {n.icon && <span className="mr-1">{n.icon}</span>}
-                                {n.title}
-                              </span>
-                              {n.note && <span className="text-xs opacity-60 truncate block">{n.note}</span>}
-                            </button>
-                          ))
-                        )}
+                            setSearchIdx(0);
+                          }}
+                          className={`rounded-lg border px-2 py-1.5 text-xs ${btn}`}
+                          aria-label="Fechar busca"
+                        >
+                          <Icon name="close" size={14} />
+                        </button>
                       </div>
-                    )}
-                    {searchResults.length > 1 && (
-                      <p className="text-[11px] text-slate-500 text-center">
-                        {searchIdx + 1} de {searchResults.length} — Enter para próximo
-                      </p>
-                    )}
-                  </div>
-                )}
-              </div>
+                      {searchQuery.trim() && (
+                        <div className="max-h-52 overflow-y-auto custom-scroll space-y-0.5">
+                          {searchResults.length === 0 ? (
+                            <p className="text-xs text-slate-500 px-2 py-1">Nenhum resultado</p>
+                          ) : (
+                            searchResults.map((n, i) => (
+                              <button
+                                key={n.id}
+                                onMouseDown={(ev) => {
+                                  ev.preventDefault();
+                                  ev.stopPropagation();
+                                }}
+                                onClick={() => {
+                                  setSel(new Set([n.id]));
+                                  setInspectorOpen(false);
+                                  const r = canvasRef.current?.getBoundingClientRect();
+                                  if (r) setVp({ x: r.width / 2 - n.x * 1.2, y: r.height / 2 - n.y * 1.2, zoom: 1.2 });
+                                  setSearchOpen(false);
+                                  setSearchQuery("");
+                                  setSearchIdx(0);
+                                }}
+                                className={`w-full text-left rounded-xl px-3 py-2 text-sm transition ${
+                                  i === searchIdx
+                                    ? "bg-indigo-500/20 text-indigo-300 border border-indigo-500/30"
+                                    : isDark
+                                      ? "hover:bg-white/5 text-slate-300"
+                                      : "hover:bg-slate-100 text-slate-700"
+                                }`}
+                              >
+                                <span className="font-medium truncate block">
+                                  {n.icon && <span className="mr-1">{n.icon}</span>}
+                                  {n.title}
+                                </span>
+                                {n.note && <span className="text-xs opacity-60 truncate block">{n.note}</span>}
+                              </button>
+                            ))
+                          )}
+                        </div>
+                      )}
+                      {searchResults.length > 1 && (
+                        <p className="text-[11px] text-slate-500 text-center">
+                          {searchIdx + 1} de {searchResults.length} — Enter para próximo
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
               <button
                 onClick={undo}
                 disabled={past.length === 0}
@@ -2241,31 +2329,35 @@ export default function App() {
                 <Icon name="redo" />
               </button>
               <span className={`hidden sm:block w-px h-6 ${isDark ? "bg-white/10" : "bg-black/10"}`} />
-              <button
-                onClick={() => setVp((v) => ({ ...v, zoom: clamp(v.zoom * 0.85, 0.1, 5) }))}
-                className={`rounded-lg border px-2 py-1.5 text-xs ${btn}`}
-                aria-label="Diminuir zoom"
-              >
-                <Icon name="zoomOut" />
-              </button>
-              <span data-testid="zoom-level" className="text-xs w-12 text-center tabular-nums">
-                {Math.round(vp.zoom * 100)}%
-              </span>
-              <button
-                onClick={() => setVp((v) => ({ ...v, zoom: clamp(v.zoom * 1.15, 0.1, 5) }))}
-                className={`rounded-lg border px-2 py-1.5 text-xs ${btn}`}
-                aria-label="Aumentar zoom"
-              >
-                <Icon name="zoomIn" />
-              </button>
-              <button
-                onClick={fitView}
-                className={`rounded-lg border px-2 py-1.5 text-xs ${btn}`}
-                title="Ajustar (F)"
-                aria-label="Ajustar (F)"
-              >
-                <Icon name="fit" />
-              </button>
+              {view === "map" && (
+                <>
+                  <button
+                    onClick={() => setVp((v) => ({ ...v, zoom: clamp(v.zoom * 0.85, 0.1, 5) }))}
+                    className={`rounded-lg border px-2 py-1.5 text-xs ${btn}`}
+                    aria-label="Diminuir zoom"
+                  >
+                    <Icon name="zoomOut" />
+                  </button>
+                  <span data-testid="zoom-level" className="text-xs w-12 text-center tabular-nums">
+                    {Math.round(vp.zoom * 100)}%
+                  </span>
+                  <button
+                    onClick={() => setVp((v) => ({ ...v, zoom: clamp(v.zoom * 1.15, 0.1, 5) }))}
+                    className={`rounded-lg border px-2 py-1.5 text-xs ${btn}`}
+                    aria-label="Aumentar zoom"
+                  >
+                    <Icon name="zoomIn" />
+                  </button>
+                  <button
+                    onClick={fitView}
+                    className={`rounded-lg border px-2 py-1.5 text-xs ${btn}`}
+                    title="Ajustar (F)"
+                    aria-label="Ajustar (F)"
+                  >
+                    <Icon name="fit" />
+                  </button>
+                </>
+              )}
               <span className={`hidden sm:block w-px h-6 ${isDark ? "bg-white/10" : "bg-black/10"}`} />
               <button
                 onClick={() => setShowImport(true)}
@@ -2318,313 +2410,338 @@ export default function App() {
             </div>
           </header>
 
-          {/* ─── CANVAS ─────────────────────────────── */}
-          <div
-            ref={setCanvasNode}
-            data-testid="canvas"
-            className="flex-1 relative overflow-hidden"
-            style={{ cursor }}
-            onMouseDown={onCanvasDown}
-            onDoubleClick={onCanvasDblClick}
-            onContextMenu={onCanvasCtx}
-            onDragOver={(event) => {
-              // Sem `preventDefault` o navegador abre o arquivo solto e a sessão
-              // sai do app. No desktop quem entrega o arquivo é o evento nativo
-              // do Tauri; aqui se evita a navegação e se explica a limitação.
-              if (event.dataTransfer?.types?.includes("Files")) event.preventDefault();
-            }}
-            onDrop={(event) => {
-              const files = event.dataTransfer?.files;
-              if (!files?.length) return;
-              event.preventDefault();
-              handleAttachFiles(files);
-            }}
-          >
-            <div
-              className={`absolute inset-0 pointer-events-none ${minimal || !isDark ? "canvas-grid-light" : "canvas-grid-dark"}`}
+          {/* ─── CANVAS / ESTRUTURA ─────────────────── */}
+          {view === "outline" ? (
+            <OutlineView
+              map={map}
+              isDark={isDark}
+              activeId={selected?.id ?? null}
+              onActive={(nodeId) => {
+                setSel(new Set([nodeId]));
+                setInspectorOpen(false);
+              }}
+              onRename={(nodeId, title) => updateNodeFn(nodeId, { title })}
+              onAddSibling={addOutlineSibling}
+              onIndent={(nodeId) => outlineStructure((current) => indentOutlineNode(current, nodeId))}
+              onOutdent={(nodeId) => outlineStructure((current) => outdentOutlineNode(current, nodeId))}
+              onMove={(nodeId, delta) => outlineStructure((current) => moveOutlineNode(current, nodeId, delta))}
+              onExit={() => changeView("map")}
             />
-            {map.nodes.length === 0 && (
-              <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                <p className="text-slate-500 text-sm">Clique duplo para criar o primeiro nó</p>
-              </div>
-            )}
-
-            {/* Lasso selection rect */}
-            {lassoRect &&
-              (() => {
-                const r = canvasRef.current?.getBoundingClientRect();
-                if (!r) return null;
-                const x = Math.min(lassoRect.sx, lassoRect.ex) - r.left;
-                const y = Math.min(lassoRect.sy, lassoRect.ey) - r.top;
-                const w = Math.abs(lassoRect.ex - lassoRect.sx);
-                const h = Math.abs(lassoRect.ey - lassoRect.sy);
-                return (
-                  <div
-                    className="absolute pointer-events-none z-30"
-                    style={{
-                      left: x,
-                      top: y,
-                      width: w,
-                      height: h,
-                      border: "1.5px dashed rgba(129,140,248,0.8)",
-                      background: "rgba(99,102,241,0.08)",
-                      borderRadius: 6,
-                    }}
-                  />
-                );
-              })()}
-
+          ) : (
             <div
-              style={{
-                transform: `translate(${vp.x}px, ${vp.y}px) scale(${vp.zoom})`,
-                transformOrigin: "0 0",
-                opacity: 1,
-                transition: "opacity 0.22s ease-in",
+              ref={setCanvasNode}
+              data-testid="canvas"
+              className="flex-1 relative overflow-hidden"
+              style={{ cursor }}
+              onMouseDown={onCanvasDown}
+              onDoubleClick={onCanvasDblClick}
+              onContextMenu={onCanvasCtx}
+              onDragOver={(event) => {
+                // Sem `preventDefault` o navegador abre o arquivo solto e a sessão
+                // sai do app. No desktop quem entrega o arquivo é o evento nativo
+                // do Tauri; aqui se evita a navegação e se explica a limitação.
+                if (event.dataTransfer?.types?.includes("Files")) event.preventDefault();
+              }}
+              onDrop={(event) => {
+                const files = event.dataTransfer?.files;
+                if (!files?.length) return;
+                event.preventDefault();
+                handleAttachFiles(files);
               }}
             >
-              {/* Edges SVG */}
-              <svg
-                data-testid="edges"
-                style={{ position: "absolute", left: 0, top: 0, width: 1, height: 1, overflow: "visible" }}
-              >
-                {/* Decoração do modelo (espinha da espinha de peixe, eixo da linha do tempo) */}
-                {presetDecoration(activePreset, map.nodes).map((line, i) => (
-                  <line
-                    key={`decoration-${i}`}
-                    x1={line.x1}
-                    y1={line.y1}
-                    x2={line.x2}
-                    y2={line.y2}
-                    stroke={edgeClr}
-                    strokeWidth={2}
-                    strokeLinecap="round"
-                  />
-                ))}
-                {map.edges.map((edge) => {
-                  const s = nodeMap.get(edge.source);
-                  const t = nodeMap.get(edge.target);
-                  if (!s || !t) return null;
-                  const hidden = collapsed.has(edge.source) || !isVisible(s.id) || !isVisible(t.id);
-                  if (hidden) return null;
-                  // Minimalista: curva curta + reta sublinhando o texto abaixo do nó.
-                  const minimalShape = minimal ? minimalEdgeFor(map, edge) : null;
-                  // A conexão sai da borda dos nós (regra do eixo dominante), não do
-                  // centro: antes a linha atravessava o cartão e a exportação divergia.
-                  const anchors = edgeAnchors(s, t);
-                  const d = minimalShape
-                    ? minimalEdgePath(minimalShape)
-                    : edge.routing
-                      ? edgePath(anchors.sx, anchors.sy, anchors.tx, anchors.ty, edge.routing)
-                      : activePreset
-                        ? presetEdgePath(activePreset, anchors.sx, anchors.sy, anchors.tx, anchors.ty, decorationAxisY)
-                        : edgePath(anchors.sx, anchors.sy, anchors.tx, anchors.ty);
-                  const hitD = minimalShape ? minimalEdgeHorizontal(minimalShape) : d;
-                  const tipHidden = minimalShape && collapsed.has(t.id) ? minimalHiddenCount(t.id, map.edges) : 0;
-                  const tipInteractive = minimalShape !== null && hasKids.has(t.id);
-                  const hi = hoveredEdge === edge.id;
-                  const dash = edge.style === "dashed" ? "8 5" : edge.style === "dotted" ? "3 4" : undefined;
+              <div
+                className={`absolute inset-0 pointer-events-none ${minimal || !isDark ? "canvas-grid-light" : "canvas-grid-dark"}`}
+              />
+              {map.nodes.length === 0 && (
+                <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                  <p className="text-slate-500 text-sm">Clique duplo para criar o primeiro nó</p>
+                </div>
+              )}
+
+              {/* Lasso selection rect */}
+              {lassoRect &&
+                (() => {
+                  const r = canvasRef.current?.getBoundingClientRect();
+                  if (!r) return null;
+                  const x = Math.min(lassoRect.sx, lassoRect.ex) - r.left;
+                  const y = Math.min(lassoRect.sy, lassoRect.ey) - r.top;
+                  const w = Math.abs(lassoRect.ex - lassoRect.sx);
+                  const h = Math.abs(lassoRect.ey - lassoRect.sy);
                   return (
-                    <g key={edge.id}>
-                      <path
-                        d={d}
-                        fill="none"
-                        stroke={minimal ? (hi ? edgeHi : edgeClr) : branchStroke(s.tone, isDark, hi)}
-                        strokeWidth={hi ? 3 : 2}
-                        strokeLinecap="round"
-                        strokeDasharray={dash}
-                      />
-                      <path
-                        d={hitD}
-                        fill="none"
-                        stroke="transparent"
-                        strokeWidth={14}
-                        style={{ pointerEvents: "auto", cursor: "pointer" }}
-                        onMouseEnter={() => setHoveredEdge(edge.id)}
-                        onMouseLeave={() => setHoveredEdge(null)}
-                        onContextMenu={(ev) => onEdgeCtx(ev, edge.id)}
-                      />
-                      {minimalShape && (
-                        <g>
-                          {tipInteractive && (
+                    <div
+                      className="absolute pointer-events-none z-30"
+                      style={{
+                        left: x,
+                        top: y,
+                        width: w,
+                        height: h,
+                        border: "1.5px dashed rgba(129,140,248,0.8)",
+                        background: "rgba(99,102,241,0.08)",
+                        borderRadius: 6,
+                      }}
+                    />
+                  );
+                })()}
+
+              <div
+                style={{
+                  transform: `translate(${vp.x}px, ${vp.y}px) scale(${vp.zoom})`,
+                  transformOrigin: "0 0",
+                  opacity: 1,
+                  transition: "opacity 0.22s ease-in",
+                }}
+              >
+                {/* Edges SVG */}
+                <svg
+                  data-testid="edges"
+                  style={{ position: "absolute", left: 0, top: 0, width: 1, height: 1, overflow: "visible" }}
+                >
+                  {/* Decoração do modelo (espinha da espinha de peixe, eixo da linha do tempo) */}
+                  {presetDecoration(activePreset, map.nodes).map((line, i) => (
+                    <line
+                      key={`decoration-${i}`}
+                      x1={line.x1}
+                      y1={line.y1}
+                      x2={line.x2}
+                      y2={line.y2}
+                      stroke={edgeClr}
+                      strokeWidth={2}
+                      strokeLinecap="round"
+                    />
+                  ))}
+                  {map.edges.map((edge) => {
+                    const s = nodeMap.get(edge.source);
+                    const t = nodeMap.get(edge.target);
+                    if (!s || !t) return null;
+                    const hidden = collapsed.has(edge.source) || !isVisible(s.id) || !isVisible(t.id);
+                    if (hidden) return null;
+                    // Minimalista: curva curta + reta sublinhando o texto abaixo do nó.
+                    const minimalShape = minimal ? minimalEdgeFor(map, edge) : null;
+                    // A conexão sai da borda dos nós (regra do eixo dominante), não do
+                    // centro: antes a linha atravessava o cartão e a exportação divergia.
+                    const anchors = edgeAnchors(s, t);
+                    const d = minimalShape
+                      ? minimalEdgePath(minimalShape)
+                      : edge.routing
+                        ? edgePath(anchors.sx, anchors.sy, anchors.tx, anchors.ty, edge.routing)
+                        : activePreset
+                          ? presetEdgePath(
+                              activePreset,
+                              anchors.sx,
+                              anchors.sy,
+                              anchors.tx,
+                              anchors.ty,
+                              decorationAxisY,
+                            )
+                          : edgePath(anchors.sx, anchors.sy, anchors.tx, anchors.ty);
+                    const hitD = minimalShape ? minimalEdgeHorizontal(minimalShape) : d;
+                    const tipHidden = minimalShape && collapsed.has(t.id) ? minimalHiddenCount(t.id, map.edges) : 0;
+                    const tipInteractive = minimalShape !== null && hasKids.has(t.id);
+                    const hi = hoveredEdge === edge.id;
+                    const dash = edge.style === "dashed" ? "8 5" : edge.style === "dotted" ? "3 4" : undefined;
+                    return (
+                      <g key={edge.id}>
+                        <path
+                          d={d}
+                          fill="none"
+                          stroke={minimal ? (hi ? edgeHi : edgeClr) : branchStroke(s.tone, isDark, hi)}
+                          strokeWidth={hi ? 3 : 2}
+                          strokeLinecap="round"
+                          strokeDasharray={dash}
+                        />
+                        <path
+                          d={hitD}
+                          fill="none"
+                          stroke="transparent"
+                          strokeWidth={14}
+                          style={{ pointerEvents: "auto", cursor: "pointer" }}
+                          onMouseEnter={() => setHoveredEdge(edge.id)}
+                          onMouseLeave={() => setHoveredEdge(null)}
+                          onContextMenu={(ev) => onEdgeCtx(ev, edge.id)}
+                        />
+                        {minimalShape && (
+                          <g>
+                            {tipInteractive && (
+                              <circle
+                                cx={minimalShape.outer.x}
+                                cy={minimalShape.outer.y}
+                                r={16}
+                                fill="transparent"
+                                role="button"
+                                aria-label={`Expandir ou recolher ramo de ${t.title}`}
+                                style={{ pointerEvents: "auto", cursor: "pointer" }}
+                                onMouseDown={(ev) => ev.stopPropagation()}
+                                onClick={(ev) => {
+                                  ev.stopPropagation();
+                                  toggleCollapse(t.id);
+                                }}
+                                onContextMenu={(ev) => {
+                                  ev.preventDefault();
+                                  ev.stopPropagation();
+                                }}
+                              />
+                            )}
                             <circle
+                              data-testid={minimalTipId(t.id)}
                               cx={minimalShape.outer.x}
                               cy={minimalShape.outer.y}
-                              r={16}
-                              fill="transparent"
-                              role="button"
-                              aria-label={`Expandir ou recolher ramo de ${t.title}`}
-                              style={{ pointerEvents: "auto", cursor: "pointer" }}
-                              onMouseDown={(ev) => ev.stopPropagation()}
-                              onClick={(ev) => {
-                                ev.stopPropagation();
-                                toggleCollapse(t.id);
-                              }}
-                              onContextMenu={(ev) => {
-                                ev.preventDefault();
-                                ev.stopPropagation();
-                              }}
-                            />
-                          )}
-                          <circle
-                            data-testid={minimalTipId(t.id)}
-                            cx={minimalShape.outer.x}
-                            cy={minimalShape.outer.y}
-                            r={8}
-                            fill={MINIMAL_THEME.background}
-                            stroke={hi ? edgeHi : edgeClr}
-                            strokeWidth={2}
-                            style={{ pointerEvents: "none" }}
-                          />
-                          {tipHidden > 0 && (
-                            <text
-                              x={minimalShape.outer.x}
-                              y={minimalShape.outer.y + 3.2}
-                              textAnchor="middle"
-                              fontSize={9}
-                              fontWeight={600}
-                              fill={MINIMAL_THEME.accent}
+                              r={8}
+                              fill={MINIMAL_THEME.background}
+                              stroke={hi ? edgeHi : edgeClr}
+                              strokeWidth={2}
                               style={{ pointerEvents: "none" }}
-                            >
-                              {tipHidden}
-                            </text>
-                          )}
-                        </g>
-                      )}
-                    </g>
+                            />
+                            {tipHidden > 0 && (
+                              <text
+                                x={minimalShape.outer.x}
+                                y={minimalShape.outer.y + 3.2}
+                                textAnchor="middle"
+                                fontSize={9}
+                                fontWeight={600}
+                                fill={MINIMAL_THEME.accent}
+                                style={{ pointerEvents: "none" }}
+                              >
+                                {tipHidden}
+                              </text>
+                            )}
+                          </g>
+                        )}
+                      </g>
+                    );
+                  })}
+                  {connectLine &&
+                    (() => {
+                      const src = nodeMap.get(connectLine.sourceId);
+                      if (!src) return null;
+                      const r = canvasRef.current?.getBoundingClientRect();
+                      if (!r) return null;
+                      const ex = (connectLine.mx - r.left - vp.x) / vp.zoom;
+                      const ey = (connectLine.my - r.top - vp.y) / vp.zoom;
+                      return (
+                        <line
+                          x1={src.x}
+                          y1={src.y}
+                          x2={ex}
+                          y2={ey}
+                          stroke={isDark ? "rgba(129,140,248,0.7)" : "rgba(79,70,229,0.6)"}
+                          strokeWidth={2.5}
+                          strokeDasharray="8 5"
+                          strokeLinecap="round"
+                        />
+                      );
+                    })()}
+                </svg>
+
+                {/* Nodes */}
+                {map.nodes.map((n) => {
+                  if (!isVisible(n.id)) return null;
+                  return (
+                    <NodeView
+                      key={n.id}
+                      node={n}
+                      isSelected={sel.has(n.id)}
+                      isEditing={editId === n.id && editField === "title"}
+                      isRoot={minimal && n.id === map.nodes[0]?.id}
+                      minimal={minimal}
+                      isDark={isDark}
+                      hasChildren={hasKids.has(n.id)}
+                      isCollapsed={collapsed.has(n.id)}
+                      cursor={cursor}
+                      actions={nodeActions}
+                    />
                   );
                 })}
-                {connectLine &&
-                  (() => {
-                    const src = nodeMap.get(connectLine.sourceId);
-                    if (!src) return null;
-                    const r = canvasRef.current?.getBoundingClientRect();
-                    if (!r) return null;
-                    const ex = (connectLine.mx - r.left - vp.x) / vp.zoom;
-                    const ey = (connectLine.my - r.top - vp.y) / vp.zoom;
-                    return (
-                      <line
-                        x1={src.x}
-                        y1={src.y}
-                        x2={ex}
-                        y2={ey}
-                        stroke={isDark ? "rgba(129,140,248,0.7)" : "rgba(79,70,229,0.6)"}
-                        strokeWidth={2.5}
-                        strokeDasharray="8 5"
-                        strokeLinecap="round"
-                      />
-                    );
-                  })()}
-              </svg>
-
-              {/* Nodes */}
-              {map.nodes.map((n) => {
-                if (!isVisible(n.id)) return null;
-                return (
-                  <NodeView
-                    key={n.id}
-                    node={n}
-                    isSelected={sel.has(n.id)}
-                    isEditing={editId === n.id && editField === "title"}
-                    isRoot={minimal && n.id === map.nodes[0]?.id}
-                    minimal={minimal}
-                    isDark={isDark}
-                    hasChildren={hasKids.has(n.id)}
-                    isCollapsed={collapsed.has(n.id)}
-                    cursor={cursor}
-                    actions={nodeActions}
-                  />
-                );
-              })}
-            </div>
-
-            {/* Guias de alinhamento (durante o arrasto) */}
-            {guides.x !== null && (
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-y-0 z-30 w-px bg-indigo-400/70"
-                style={{ left: vp.x + guides.x * vp.zoom }}
-              />
-            )}
-            {guides.y !== null && (
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 z-30 h-px bg-indigo-400/70"
-                style={{ top: vp.y + guides.y * vp.zoom }}
-              />
-            )}
-
-            {/* Toolbar flutuante: só existe quando há um nó selecionado e fora de edição. */}
-            {selected && editId !== selected.id && (
-              <NodeToolbar
-                x={vp.x + selected.x * vp.zoom}
-                y={vp.y + selected.y * vp.zoom - (70 * vp.zoom + 10)}
-                isDark={isDark}
-                onAddChild={() => addChildNode(selected.id, { startEditing: true })}
-                onAddSibling={() => addSiblingNode(selected.id, { startEditing: true })}
-                onNotes={() => {
-                  setNotesEditMode(!selected.markdown);
-                  setShowNotesModal(true);
-                }}
-                onStyle={() => setInspectorOpen(true)}
-                onDuplicate={duplicateSel}
-                onDelete={() => deleteNodes(sel)}
-              />
-            )}
-
-            {/* Mini map */}
-            {mmBounds && map.nodes.length > 0 && (
-              <div
-                className={`absolute bottom-4 left-4 rounded-2xl border hidden md:block overflow-hidden transition-all ${panel} ${minimapOpen ? "p-3" : "p-1.5"}`}
-              >
-                {minimapOpen ? (
-                  <>
-                    <div className="flex items-center justify-between text-xs text-slate-500 mb-2 gap-6">
-                      <span>Mapa</span>
-                      <div className="flex items-center gap-3">
-                        <span>{map.nodes.filter((n) => isVisible(n.id)).length} visíveis</span>
-                        <button
-                          onClick={() => setMinimapOpen(false)}
-                          className="hover:text-slate-300"
-                          aria-label="Fechar mini mapa"
-                        >
-                          ✕
-                        </button>
-                      </div>
-                    </div>
-                    <div
-                      className={`relative w-36 h-24 rounded-xl overflow-hidden ${isDark ? "bg-white/5" : "bg-slate-100"}`}
-                    >
-                      {map.nodes
-                        .filter((n) => isVisible(n.id))
-                        .map((n) => {
-                          const rx = mmBounds.maxX - mmBounds.minX || 1;
-                          const ry = mmBounds.maxY - mmBounds.minY || 1;
-                          return (
-                            <span
-                              key={n.id}
-                              className={`absolute w-3 h-2 rounded-sm bg-gradient-to-r ${TONES[n.tone % TONES.length]} ${sel.has(n.id) ? "ring-1 ring-white" : ""}`}
-                              style={{
-                                left: `${((n.x - mmBounds.minX) / rx) * 100}%`,
-                                top: `${((n.y - mmBounds.minY) / ry) * 100}%`,
-                                transform: "translate(-50%,-50%)",
-                              }}
-                            />
-                          );
-                        })}
-                    </div>
-                  </>
-                ) : (
-                  <button
-                    onClick={() => setMinimapOpen(true)}
-                    className="px-2 py-1 text-xs text-slate-500 hover:text-slate-300 flex items-center gap-2"
-                    aria-label="Abrir mini mapa"
-                  >
-                    <span>🗺️</span> Mapa
-                  </button>
-                )}
               </div>
-            )}
-          </div>
+
+              {/* Guias de alinhamento (durante o arrasto) */}
+              {guides.x !== null && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-y-0 z-30 w-px bg-indigo-400/70"
+                  style={{ left: vp.x + guides.x * vp.zoom }}
+                />
+              )}
+              {guides.y !== null && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 z-30 h-px bg-indigo-400/70"
+                  style={{ top: vp.y + guides.y * vp.zoom }}
+                />
+              )}
+
+              {/* Toolbar flutuante: só existe quando há um nó selecionado e fora de edição. */}
+              {selected && editId !== selected.id && (
+                <NodeToolbar
+                  x={vp.x + selected.x * vp.zoom}
+                  y={vp.y + selected.y * vp.zoom - (70 * vp.zoom + 10)}
+                  isDark={isDark}
+                  onAddChild={() => addChildNode(selected.id, { startEditing: true })}
+                  onAddSibling={() => addSiblingNode(selected.id, { startEditing: true })}
+                  onNotes={() => {
+                    setNotesEditMode(!selected.markdown);
+                    setShowNotesModal(true);
+                  }}
+                  onStyle={() => setInspectorOpen(true)}
+                  onDuplicate={duplicateSel}
+                  onDelete={() => deleteNodes(sel)}
+                />
+              )}
+
+              {/* Mini map */}
+              {mmBounds && map.nodes.length > 0 && (
+                <div
+                  className={`absolute bottom-4 left-4 rounded-2xl border hidden md:block overflow-hidden transition-all ${panel} ${minimapOpen ? "p-3" : "p-1.5"}`}
+                >
+                  {minimapOpen ? (
+                    <>
+                      <div className="flex items-center justify-between text-xs text-slate-500 mb-2 gap-6">
+                        <span>Mapa</span>
+                        <div className="flex items-center gap-3">
+                          <span>{map.nodes.filter((n) => isVisible(n.id)).length} visíveis</span>
+                          <button
+                            onClick={() => setMinimapOpen(false)}
+                            className="hover:text-slate-300"
+                            aria-label="Fechar mini mapa"
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      </div>
+                      <div
+                        className={`relative w-36 h-24 rounded-xl overflow-hidden ${isDark ? "bg-white/5" : "bg-slate-100"}`}
+                      >
+                        {map.nodes
+                          .filter((n) => isVisible(n.id))
+                          .map((n) => {
+                            const rx = mmBounds.maxX - mmBounds.minX || 1;
+                            const ry = mmBounds.maxY - mmBounds.minY || 1;
+                            return (
+                              <span
+                                key={n.id}
+                                className={`absolute w-3 h-2 rounded-sm bg-gradient-to-r ${TONES[n.tone % TONES.length]} ${sel.has(n.id) ? "ring-1 ring-white" : ""}`}
+                                style={{
+                                  left: `${((n.x - mmBounds.minX) / rx) * 100}%`,
+                                  top: `${((n.y - mmBounds.minY) / ry) * 100}%`,
+                                  transform: "translate(-50%,-50%)",
+                                }}
+                              />
+                            );
+                          })}
+                      </div>
+                    </>
+                  ) : (
+                    <button
+                      onClick={() => setMinimapOpen(true)}
+                      className="px-2 py-1 text-xs text-slate-500 hover:text-slate-300 flex items-center gap-2"
+                      aria-label="Abrir mini mapa"
+                    >
+                      <span>🗺️</span> Mapa
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </section>
 
         {/* ─── INSPECTOR ───────────────────────────── */}
