@@ -1,4 +1,4 @@
-# ApaMind 0.9.4
+# ApaMind 0.9.5
 
 Editor local de mapas mentais para Windows, macOS e Linux. O workspace fica no armazenamento
 local do aplicativo; links HTTP(S) abrem no navegador padrão e anexos locais são abertos pelo
@@ -85,7 +85,7 @@ neste ambiente o esbuild falha ao remover temporários na pasta padrão do Windo
 desktop, o instalador sai em `src-tauri\target\release\bundle\nsis\`. O primeiro build Rust pode
 levar vários minutos.
 
-A configuração do app está em `src-tauri/tauri.conf.json`: nome `APAMIND`, versão `0.9.4`,
+A configuração do app está em `src-tauri/tauri.conf.json`: nome `APAMIND`, versão `0.9.5`,
 identificador `com.apamind.desktop`. O direcionamento do bundle Windows fica em
 `src-tauri/tauri.windows.conf.json` (somente `nsis`, com `installMode: currentUser`), usando a
 configuração por plataforma do Tauri. Os instaladores são artefatos locais; este repositório não
@@ -119,7 +119,8 @@ src/
 ├── storage/    workspace (fila de gravação), recuperação, import/ e export/
 ├── ui/         tokens visuais (paletas, formas, classes semânticas, rótulos)
 ├── components/ Modal, ConfirmDialog, Toast, Icon, NodeView, NodeToolbar, Inspector, Sidebar,
-│               AttachmentDialogs, AttachmentPreview, TemplatePreview, AppControls, RecoveryDialog
+│               AttachmentDialogs, AttachmentPreview, TemplatePreview, AppControls, RecoveryDialog,
+│               OutlineView, PresentationView, PrintSheet
 └── App.tsx     interface: canvas, estado do workspace, modais e atalhos
 ```
 
@@ -139,7 +140,10 @@ src/
 - Links HTTP(S), anexos e referências a outros mapas. Anexar não exige digitar caminho: o seletor do
   sistema escolhe o arquivo, arrastar-e-soltar sobre um cartão anexa ao nó e imagens ganham miniatura.
 - Importação: JSON, Markdown, FreeMind, XMind e OPML.
-- Exportação: JSON, Markdown, SVG, PNG, HTML e impressão — com "salvar como" do sistema no desktop.
+- Exportação: JSON, Markdown, SVG, PNG, HTML, PDF (pela impressão do sistema) e impressão — com
+  "salvar como" do sistema no desktop.
+- Leitura: alternador **Mapa / Estrutura** (`Ctrl+Shift+E`) com outline editável por teclado, modo
+  foco (`Ctrl+.`) e apresentação nó a nó (`Ctrl+Shift+A`, setas e `Esc`).
 - Temas, fundos, busca, sidebar e minimapa.
 
 Para intercambiar mapas com todas as informações, use JSON ou Backup Total. Markdown é um formato
@@ -178,8 +182,11 @@ arquivos referenciados não são incluídos no backup.
 
 - Markdown é formato de outline: não preserva links, anexos, estilos nem checklists no roundtrip.
 - Anexos são referências de caminho; mover/renomear o arquivo quebra o anexo (o mapa continua íntegro).
-- As exportações usam o download do WebView, sem diálogo nativo de "salvar como".
-- A impressão gera um documento próprio; vale conferir manualmente no desktop.
+- As exportações usam o "salvar como" do sistema no desktop e caem no download do navegador quando
+  ele não existe.
+- O PDF sai pela impressão do sistema: o mapa é reduzido para uma página A4 deitada e o "Salvar como
+  PDF" é escolhido no diálogo (o app não grava o PDF sozinho).
+- A impressão e a apresentação valem conferir manualmente no desktop.
 - Testes manuais pendentes em desktop: links e anexos de ponta a ponta e instalador em máquina limpa.
 - `withGlobalTauri` segue habilitado conscientemente (necessário ao fluxo de fechamento); migrar para
   imports de `@tauri-apps/api` exige validar o fechamento protegido em execução desktop.

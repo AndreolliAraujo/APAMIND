@@ -1,5 +1,59 @@
 # Changelog
 
+## 0.9.5 — 2026-12-12
+
+Ler e apresentar: a mesma árvore do mapa agora tem uma visão de estrutura editável, modo foco,
+apresentação nó a nó e exportação em PDF pela impressão do sistema. Nenhuma biblioteca nova e
+nenhuma mudança no formato do workspace — os mapas antigos abrem e salvam exatamente como antes.
+
+### Visão de estrutura (outline)
+
+- Alternador **Mapa / Estrutura** no cabeçalho e atalho `Ctrl+Shift+E`. A leitura segue a ordem de
+  árvore (raiz, filhos, netos), com o título editável em cada linha e marcas de nota, checklist e
+  anexos.
+- Teclado: `Enter` cria irmão logo abaixo (já com o foco), `Tab` rebaixa para filho do irmão
+  anterior, `Shift+Tab` promove para irmão do pai, `Ctrl+↑/↓` move entre os irmãos e `Esc` volta ao
+  mapa. Tudo passa pelo desfazer do editor.
+- A ordem dos irmãos vem da ordem das conexões e as operações só mudam a árvore: posições no canvas
+  não são tocadas. A raiz não se move nem se rebaixa (a ordem das raízes é a ordem de criação) e o
+  primeiro nível não sobe, para não criar raiz solta sem conexão.
+- Correção de um caso real dos mapas do usuário: quando um nó tem mais de uma conexão de entrada, a
+  conexão que define o pai passa a ficar sempre antes das demais. Antes, rebaixar/promover podia
+  trocar o pai na leitura e o nó "pular" de lugar.
+
+### Modo foco
+
+- `Ctrl+.` esconde cabeçalho, barra lateral, inspetor e minimapa; o mapa (ou a estrutura) ocupa a
+  tela. Um botão "Sair do foco · Esc" fica no canto e `Esc` também encerra. A seleção e o inspetor
+  voltam como estavam.
+
+### Apresentação nó a nó
+
+- `Ctrl+Shift+A` (ou o botão **Apresentar**) abre a leitura em tela cheia a partir do nó
+  selecionado, na ordem do outline. Mostra caminho até o nó, título grande, nota, progresso do
+  checklist e contagem de anexos.
+- Navegação: setas, `PageUp`/`PageDown`, espaço, `Home`/`End`, botões Anterior/Próximo e `Esc` para
+  sair. No fim da sequência as setas param (sem laço). Slides ficaram fora, como combinado.
+
+### PDF pela impressão do sistema
+
+- **Exportar → PDF (Imprimir)** (ou `Ctrl+P`) abre o diálogo de impressão do sistema, onde "Salvar
+  como PDF" gera um PDF vetorial (texto selecionável). Sem biblioteca nova.
+- Uma folha própria fica montada no `<body>` e o CSS de impressão esconde o aplicativo: o mesmo
+  caminho vale para o botão e para a impressão nativa. O mapa é reduzido para caber em **uma página
+  A4 deitada**, com título e o conteúdo do cartão (nota, dois itens do checklist e contagem de
+  anexos). O modelo Minimalista imprime com o fundo e as medidas dele.
+- Mapa vazio avisa em vez de imprimir uma folha em branco.
+
+### Verificação
+
+- 334 testes verdes (40 novos): 18 do núcleo do outline, 7 do alternador/edição no editor, 3 do modo
+  foco, 3 da apresentação, 3 do PDF na interface e 6 da folha de impressão.
+- Conferência no navegador (CDP, headless) com o mapa real `APAservices`: 14 tópicos na estrutura com
+  profundidades corretas, `Enter`/`Tab` funcionando em DOM real, apresentação abrindo no nó
+  selecionado com caminho e progresso, foco escondendo o cabeçalho e o PDF gerando **1 página A4
+  deitada** (841,92 × 594,96 pt).
+
 ## 0.9.4 — 2026-12-12
 
 Correção do arrastar-e-soltar entregue na 0.9.3. Nada mais mudou: o formato do workspace continua o

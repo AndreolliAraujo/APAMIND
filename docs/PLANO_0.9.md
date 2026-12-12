@@ -251,3 +251,41 @@ espaço em disco e limpeza de órfãos. Só entra se o uso real mostrar necessid
   `https://github.com/AndreolliAraujo/APAMIND/pull/new/feat/0.9.4`.
 - Próxima: **0.9.5 (C — ler e apresentar)**.
 
+## 0.9.5 — registros de execução
+
+- **2026-12-12** — tag `rollback/pre-0.9.5` criada em `a102209`; branch `feat/0.9.5` (empilhada na
+  0.9.4).
+- **C (ler e apresentar)** entregue em quatro blocos, cada um com `npm run ci` verde:
+  1. **Alternador Mapa / Estrutura** (`Ctrl+Shift+E`), com leitura em ordem de árvore, título
+     editável por linha, marcas de nota/checklist/anexo e teclado de outline: `Enter` cria irmão,
+     `Tab` rebaixa, `Shift+Tab` promove, `Ctrl+↑/↓` move e `Esc` volta ao mapa. Operações puras em
+     `src/core/outline.ts` (a ordem dos irmãos vem da ordem das conexões; o canvas não se move) e
+     todas passam pelo histórico (`Ctrl+Z` desfaz).
+  2. **Modo foco** (`Ctrl+.`): sem cabeçalho, painel, inspetor e minimapa; saída pelo botão no canto
+     ou por `Esc`, com seleção e inspetor preservados.
+  3. **Apresentação nó a nó** (`Ctrl+Shift+A` ou botão): começa no nó selecionado, segue a ordem do
+     outline, mostra caminho, título, nota, checklist e anexos; setas/`PageUp`/`PageDown`/espaço/
+     `Home`/`End` e `Esc`. Slides ficaram fora, como previsto.
+  4. **PDF pela impressão do sistema**: uma folha própria fica montada no `<body>` e esconde o app no
+     CSS de impressão; o botão "PDF (Imprimir)" chama `window.print()` e o usuário escolhe "Salvar
+     como PDF". Sem biblioteca nova. O mapa é reduzido para uma página A4 deitada e imprime título,
+     nota, dois itens do checklist e contagem de anexos; o Minimalista usa o fundo e as medidas dele.
+- **Correção nascida da conferência**: em mapas reais, um nó pode ter duas ou três conexões de
+  entrada. Ao rebaixar/promover, a conexão que define o pai podia ir para depois de outra e o nó
+  trocava de pai na leitura. Agora essa conexão fica sempre antes das demais que apontam para o nó.
+- **Desvios/cortes registrados**: raiz não se move nem se rebaixa (ordem das raízes = ordem de
+  criação) e o primeiro nível não sobe, para não criar raiz solta. O PDF não é gravado pelo app:
+  depende do "Salvar como PDF" do diálogo do sistema (é o que mantém o custo zero de dependência).
+  A apresentação não tem slides nem transições — cada tópico é uma tela.
+- **Verificação**: 334 testes verdes (40 novos: 18 do núcleo do outline, 7 do alternador/edição no
+  editor, 3 do foco, 3 da apresentação, 6 da folha de impressão e 3 do PDF na interface). Bundle:
+  434,94 kB (gzip 135,70 kB). No navegador (Edge headless via CDP, mapa real `APAservices`):
+  estrutura com 14 tópicos e profundidades corretas, `Enter`/`Tab` em DOM real, apresentação com
+  caminho e progresso, foco escondendo o cabeçalho e PDF de **1 página A4 deitada** (841,92 ×
+  594,96 pt). Nenhuma permissão Tauri foi tocada.
+- **Instalador da 0.9.5** (não assinado): `src-tauri/target/release/bundle/nsis/APAMIND_0.9.5_x64-setup.exe`,
+  2.514.855 bytes, SHA-256 `39E5DA58A20A583489D4BF48610382E653ECBB87C45049257990D2BFCD5B8A78`.
+- Branch `feat/0.9.5` publicada (empilhada na `feat/0.9.4`); PR a abrir em
+  `https://github.com/AndreolliAraujo/APAMIND/pull/new/feat/0.9.5`.
+- Próxima: **0.9.6 (B2 + D2 — biblioteca de mapas)**, depois de validar a 0.9.5 instalada.
+
