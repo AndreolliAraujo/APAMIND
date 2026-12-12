@@ -132,6 +132,22 @@ describe("presets de organizacao", () => {
     expect(getTemplateLayout("Organograma")).toBe("org");
     expect(getTemplateLayout("Espinha de Peixe")).toBe("fishbone");
     expect(getTemplateLayout("Livre")).toBe("none");
+    // Modelos novos de linha reta usam o arranjo de organograma.
+    expect(getTemplateLayout("EAP")).toBe("org");
+    expect(getTemplateLayout("Fluxo Vertical")).toBe("org");
+  });
+
+  it("grava o arranjo ao criar o mapa, para o desenho nascer reto", () => {
+    // Sem o arranjo gravado, o mapa recém-criado saía todo em curva e só ficava
+    // reto depois de "Organizar" — a prévia prometia outro desenho.
+    expect(createMap("Org", "Organograma").layoutPreset).toBe("org");
+    expect(createMap("EAP", "EAP").layoutPreset).toBe("org");
+    expect(createMap("Fluxo", "Fluxo Vertical").layoutPreset).toBe("org");
+    expect(createMap("Ishikawa", "Espinha de Peixe").layoutPreset).toBe("fishbone");
+    expect(createMap("Linha", "Timeline").layoutPreset).toBe("timeline");
+    // Mapa mental e canvas livre continuam desenhando curva.
+    expect(createMap("Mental", "Modelo A").layoutPreset).toBeUndefined();
+    expect(createMap("Livre", "Livre").layoutPreset).toBeUndefined();
   });
 
   it("projeta a miniatura do card dentro da caixa", () => {

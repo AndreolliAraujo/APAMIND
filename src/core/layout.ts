@@ -121,6 +121,8 @@ export function autoLayoutTree(nodes: MNode[], edges: MEdge[], rootId?: string) 
 /** Modelo de organização sugerido para cada template inicial. */
 export function getTemplateLayout(tpl: TemplateName): LayoutPresetId | "minimal" | "none" {
   if (tpl === "Organograma" || tpl === "Hierarquico") return "org";
+  // EAP é organograma numerado; o fluxo vertical é a mesma descida em cotovelos.
+  if (tpl === "EAP" || tpl === "Fluxo Vertical") return "org";
   if (tpl === "Arvore" || tpl === "Arvore Direita" || tpl === "Arvore Esquerda") return "tree";
   if (tpl === "Radial") return "radial";
   if (tpl === "Fluxograma") return "flow";

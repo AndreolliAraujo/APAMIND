@@ -15,7 +15,6 @@ import {
   type EdgeStyle,
   type LayoutPresetId,
   type Workspace,
-  TEMPLATES,
   ATTACH_TYPES,
   uid,
   clamp,
@@ -95,7 +94,7 @@ import { Modal, ConfirmDialog } from "./components/Modal";
 import { ToastViewport, toastError, toastInfo } from "./components/Toast";
 import { Icon } from "./components/Icon";
 import { buttonClass, fieldClass, panelClass } from "./ui/tokens";
-import { TEMPLATE_LABELS, templateLabel } from "./ui/labels";
+import { TEMPLATE_GROUPS, TEMPLATE_LABELS, templateLabel } from "./ui/labels";
 
 // ── Types ──────────────────────────────────────────────────────────
 
@@ -3085,41 +3084,58 @@ export default function App() {
           className={`mt-1.5 w-full rounded-xl border px-4 py-2.5 text-sm outline-none ${inp}`}
         />
         <label className="mt-4 block text-xs text-slate-500">Modelo</label>
-        <div className="mt-2 grid max-h-[52vh] grid-cols-2 gap-2 overflow-y-auto pr-1 custom-scroll sm:grid-cols-3">
-          <button
-            onClick={() => {
-              setDraftBlank(true);
-              setDraftTpl("Livre");
-            }}
-            className={`overflow-hidden rounded-xl border p-2 text-left transition ${
-              draftBlank
-                ? "border-indigo-400 bg-indigo-500/15"
-                : isDark
-                  ? "border-white/10 hover:border-white/25"
-                  : "border-black/10 hover:border-black/20"
-            }`}
-          >
-            <TemplatePreview template="Livre" blank isDark={isDark} />
-            <span className="mt-1.5 block px-0.5 text-xs font-semibold">Mapa em branco</span>
-          </button>
-          {TEMPLATES.map((t) => (
-            <button
-              key={t}
-              onClick={() => {
-                setDraftBlank(false);
-                setDraftTpl(t);
-              }}
-              className={`overflow-hidden rounded-xl border p-2 text-left transition ${
-                !draftBlank && draftTpl === t
-                  ? "border-indigo-400 bg-indigo-500/15"
-                  : isDark
-                    ? "border-white/10 hover:border-white/25"
-                    : "border-black/10 hover:border-black/20"
-              }`}
-            >
-              <TemplatePreview template={t} isDark={isDark} />
-              <span className="mt-1.5 block px-0.5 text-xs font-semibold">{TEMPLATE_LABELS[t]}</span>
-            </button>
+        <div className="mt-2 max-h-[56vh] overflow-y-auto pr-1 custom-scroll">
+          {TEMPLATE_GROUPS.map((group, groupIndex) => (
+            <div key={group.title} className={groupIndex === 0 ? "" : "mt-4"}>
+              <div className="mb-1.5 flex items-baseline justify-between gap-2 px-0.5">
+                <span className="text-[11px] font-semibold tracking-wide text-slate-400 uppercase">{group.title}</span>
+                <span className="text-[10px] text-slate-500">{group.hint}</span>
+              </div>
+              <div className="grid auto-rows-min grid-cols-2 gap-2 sm:grid-cols-3">
+                {groupIndex === 0 && (
+                  <button
+                    onClick={() => {
+                      setDraftBlank(true);
+                      setDraftTpl("Livre");
+                    }}
+                    aria-pressed={draftBlank}
+                    className={`overflow-hidden rounded-xl border p-2 text-left transition ${
+                      draftBlank
+                        ? "border-indigo-400 bg-indigo-500/15"
+                        : isDark
+                          ? "border-white/10 hover:border-white/25"
+                          : "border-black/10 hover:border-black/20"
+                    }`}
+                  >
+                    <TemplatePreview template="Livre" blank isDark={isDark} />
+                    <span className="mt-1.5 block px-0.5 text-xs font-semibold">Mapa em branco</span>
+                  </button>
+                )}
+                {group.templates.map((t) => {
+                  const active = !draftBlank && draftTpl === t;
+                  return (
+                    <button
+                      key={t}
+                      onClick={() => {
+                        setDraftBlank(false);
+                        setDraftTpl(t);
+                      }}
+                      aria-pressed={active}
+                      className={`overflow-hidden rounded-xl border p-2 text-left transition ${
+                        active
+                          ? "border-indigo-400 bg-indigo-500/15"
+                          : isDark
+                            ? "border-white/10 hover:border-white/25"
+                            : "border-black/10 hover:border-black/20"
+                      }`}
+                    >
+                      <TemplatePreview template={t} isDark={isDark} />
+                      <span className="mt-1.5 block px-0.5 text-xs font-semibold">{TEMPLATE_LABELS[t]}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           ))}
         </div>
       </Modal>

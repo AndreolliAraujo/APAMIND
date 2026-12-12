@@ -1,8 +1,8 @@
 // Templates de mapa e criação de mapas.
 
-import type { MMap, TemplateName } from "./model";
+import type { LayoutPresetId, MMap, TemplateName } from "./model";
 import { mkEdge, mkNode, uid } from "./model";
-import { autoLayoutMinimal } from "./layout";
+import { autoLayoutMinimal, getTemplateLayout } from "./layout";
 
 // ── Templates ─────────────────────────────────────────────────────
 function tplModeloA(t: string) {
@@ -248,6 +248,62 @@ function tplMinimalista(t: string) {
   return { nodes: autoLayoutMinimal([c, ...ns], edges, c.id), edges };
 }
 
+function tplFluxoVertical(t: string) {
+  // Processo de cima para baixo com um desvio de decisão: o desenho ortogonal
+  // (cotovelos) é o mesmo do organograma, então o modelo nasce já organizado.
+  const ns = [
+    mkNode(t, "Entrada do processo", 500, 90, 0, "capsule", { icon: "▶️" }),
+    mkNode("Triagem", "Classificar o pedido", 500, 250, 3, "rect", { icon: "🗂️" }),
+    mkNode("Decisão", "Cabe no prazo?", 500, 410, 2, "hex", { icon: "🤔" }),
+    mkNode("Rápido", "Resposta curta", 300, 580, 5, "card", { icon: "⚡" }),
+    mkNode("Completo", "Análise detalhada", 700, 580, 4, "card", { icon: "🔎" }),
+    mkNode("Entrega", "Fim do fluxo", 500, 730, 6, "capsule", { icon: "✅" }),
+  ];
+  return {
+    nodes: ns,
+    edges: [
+      mkEdge(ns[0].id, ns[1].id),
+      mkEdge(ns[1].id, ns[2].id),
+      mkEdge(ns[2].id, ns[3].id),
+      mkEdge(ns[2].id, ns[4].id),
+      mkEdge(ns[3].id, ns[5].id),
+      mkEdge(ns[4].id, ns[5].id),
+    ],
+  };
+}
+
+function tplEap(t: string) {
+  // Estrutura analítica do projeto: hierarquia numerada com linhas retas, o
+  // desenho clássico de organograma usado para quebrar entregas em pacotes.
+  // O espaçamento horizontal respeita a largura mínima do cartão (168px), então
+  // irmãos nunca se encostam.
+  const c = mkNode(t, "Pacote de entregas", 500, 100, 0, "capsule", { icon: "📦" });
+  const ns = [
+    c,
+    mkNode("1. Descoberta", "Levantamento", 200, 300, 1, "card", { icon: "🔎" }),
+    mkNode("2. Construção", "Execução", 500, 300, 3, "card", { icon: "🛠️" }),
+    mkNode("3. Entrega", "Publicação", 800, 300, 4, "card", { icon: "🚚" }),
+    mkNode("1.1 Pesquisa", "Fontes e dados", 100, 480, 2, "rect"),
+    mkNode("1.2 Requisitos", "Escopo fechado", 300, 480, 2, "rect"),
+    mkNode("2.1 Protótipo", "Validar cedo", 500, 480, 5, "rect"),
+    mkNode("2.2 Implementação", "Código e testes", 700, 480, 5, "rect"),
+    mkNode("3.1 Publicação", "Instalador", 900, 640, 6, "rect"),
+  ];
+  return {
+    nodes: ns,
+    edges: [
+      mkEdge(c.id, ns[1].id),
+      mkEdge(c.id, ns[2].id),
+      mkEdge(c.id, ns[3].id),
+      mkEdge(ns[1].id, ns[4].id),
+      mkEdge(ns[1].id, ns[5].id),
+      mkEdge(ns[2].id, ns[6].id),
+      mkEdge(ns[2].id, ns[7].id),
+      mkEdge(ns[3].id, ns[8].id),
+    ],
+  };
+}
+
 function buildTpl(title: string, tpl: TemplateName) {
   switch (tpl) {
     case "Modelo A":
@@ -266,6 +322,10 @@ function buildTpl(title: string, tpl: TemplateName) {
       return tplArvoreEsquerda(title);
     case "Organograma":
       return tplOrganograma(title);
+    case "EAP":
+      return tplEap(title);
+    case "Fluxo Vertical":
+      return tplFluxoVertical(title);
     case "Espinha de Peixe":
       return tplEspinhaDePeixe(title);
     case "Livre":
@@ -281,7 +341,18 @@ function buildTpl(title: string, tpl: TemplateName) {
   }
 }
 
+// Modelos cujo desenho depende do arranjo (organograma, árvore, fluxo, espinha,
+// linha do tempo). Antes o mapa recém-criado não gravava o arranjo, então tudo
+// saía em curva e só ficava reto depois de "Organizar" — a prévia prometia um
+// desenho que o mapa não mostrava.
+const LAYOUT_ON_CREATE: LayoutPresetId[] = ["org", "tree", "flow", "grid", "fishbone", "timeline"];
+
 export function createMap(title: string, tpl: TemplateName): MMap {
   const { nodes, edges } = buildTpl(title, tpl);
-  return { id: uid("map"), title, template: tpl, ts: new Date().toISOString(), nodes, edges };
+  const layout = getTemplateLayout(tpl);
+  const map: MMap = { id: uid("map"), title, template: tpl, ts: new Date().toISOString(), nodes, edges };
+  if (layout !== "none" && layout !== "minimal" && LAYOUT_ON_CREATE.includes(layout)) {
+    map.layoutPreset = layout;
+  }
+  return map;
 }

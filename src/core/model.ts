@@ -11,6 +11,8 @@ export type TemplateName =
   | "Arvore Direita"
   | "Arvore Esquerda"
   | "Organograma"
+  | "EAP"
+  | "Fluxo Vertical"
   | "Espinha de Peixe"
   | "Livre"
   | "Kanban"
@@ -175,6 +177,8 @@ export const TEMPLATES: TemplateName[] = [
   "Arvore Direita",
   "Arvore Esquerda",
   "Organograma",
+  "EAP",
+  "Fluxo Vertical",
   "Espinha de Peixe",
   "Livre",
   "Kanban",

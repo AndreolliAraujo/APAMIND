@@ -11,8 +11,9 @@ vi.mock("@tauri-apps/plugin-fs", () => ({
   BaseDirectory: { AppLocalData: "appLocalData" },
 }));
 
-import { uid, clamp, mkNode, mkEdge, childrenOf, parentOf, descendants, type MEdge } from "./core/model";
+import { TEMPLATES, uid, clamp, mkNode, mkEdge, childrenOf, parentOf, descendants, type MEdge } from "./core/model";
 import { createMap } from "./core/templates";
+import { nodeBox } from "./core/nodeMetrics";
 import { loadWs, loadWsAsync, saveWs, onSaveState, markWorkspacePersisted, onStorageFull } from "./storage/workspace";
 import {
   autoLayoutRadial,
@@ -116,6 +117,8 @@ describe("createMap", () => {
       "Arvore Direita",
       "Arvore Esquerda",
       "Organograma",
+      "EAP",
+      "Fluxo Vertical",
       "Espinha de Peixe",
       "Livre",
       "Kanban",
@@ -136,6 +139,25 @@ describe("createMap", () => {
         expect(Number.isFinite(n.x)).toBe(true);
         expect(Number.isFinite(n.y)).toBe(true);
         expect(typeof n.tone).toBe("number");
+      }
+    }
+  });
+
+  it("não deixa cartões se sobreporem em nenhum template", () => {
+    // A largura do cartão é fixa (nodeBox), então dois nós próximos demais
+    // aparecem grudados. O teste protege os modelos novos e os antigos.
+    for (const t of TEMPLATES) {
+      const map = createMap("Sobreposição", t);
+      for (let i = 0; i < map.nodes.length; i++) {
+        for (let j = i + 1; j < map.nodes.length; j++) {
+          const a = map.nodes[i];
+          const b = map.nodes[j];
+          const boxA = nodeBox(a);
+          const boxB = nodeBox(b);
+          const colideX = Math.abs(a.x - b.x) < (boxA.width + boxB.width) / 2;
+          const colideY = Math.abs(a.y - b.y) < (boxA.height + boxB.height) / 2;
+          expect(colideX && colideY, `${t}: "${a.title}" encosta em "${b.title}"`).toBe(false);
+        }
       }
     }
   });

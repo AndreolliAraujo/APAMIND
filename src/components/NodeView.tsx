@@ -77,8 +77,10 @@ function NodeViewImpl({
         left: node.x,
         top: node.y,
         // Largura determinística (a mesma usada pela exportação e pela ancoragem
-        // das conexões); a altura cresce com o texto, sem truncar.
-        ...(node.shape === "circle" ? {} : { width: box.width }),
+        // das conexões); a altura cresce com o texto, sem truncar. O `minHeight`
+        // garante que o cartão nunca fique menor que a caixa prevista — sem ele,
+        // títulos curtos encolhem e a conexão passa a terminar no vazio.
+        ...(node.shape === "circle" ? {} : { width: box.width, minHeight: box.height }),
         transform: `translate(-50%, -50%) scale(${node.scale ?? 1})`,
         cursor: cursor === "grabbing" ? "grabbing" : "grab",
         ...(minimal ? { color: minimalNodeColor(isRoot) } : {}),
@@ -116,11 +118,15 @@ function NodeViewImpl({
         />
       ) : (
         <>
-          <div
-            className={`${node.shape === "circle" ? "h-8 w-8" : "h-10 w-10"} shrink-0 rounded-xl ${iconBg(node.tone, isDark)} shadow-md flex items-center justify-center text-lg emoji`}
-          >
-            {node.icon || ""}
-          </div>
+          {/* Sem ícone não há medalha: o espaço vazio que sobrava aparecia como
+              um quadrado cinza sem significado no cartão. */}
+          {node.icon ? (
+            <div
+              className={`${node.shape === "circle" ? "h-8 w-8" : "h-10 w-10"} shrink-0 rounded-xl ${iconBg(node.tone, isDark)} shadow-md flex items-center justify-center text-lg emoji`}
+            >
+              {node.icon}
+            </div>
+          ) : null}
           <div className="min-w-0 flex-1">
             {isEditing ? (
               <input
@@ -171,15 +177,17 @@ function NodeViewImpl({
             )}
           </div>
 
-          {/* Collapse toggle (inline) */}
+          {/* Colapsar/expandir: fica sobre a borda direita, fora do fluxo do
+              texto. Dentro do flex ele roubava ~32px do título e palavras como
+              "Operações" quebravam no meio. */}
           {hasChildren && (
             <button
               onClick={(ev) => {
                 ev.stopPropagation();
                 actions.onToggleCollapse(node.id);
               }}
-              className={`shrink-0 flex items-center justify-center w-5 h-5 rounded-full text-[12px] font-bold z-20 transition-colors
-            ${isDark ? "bg-white/10 hover:bg-white/20 text-white" : "bg-black/5 hover:bg-black/10 text-slate-700"}`}
+              className={`absolute -right-2 top-1/2 -translate-y-1/2 flex items-center justify-center w-5 h-5 rounded-full border text-[12px] font-bold z-20 transition-colors
+            ${isDark ? "border-white/10 bg-slate-800 hover:bg-slate-700 text-white" : "border-black/10 bg-white hover:bg-slate-100 text-slate-700"}`}
               aria-label="Colapsar ou expandir ramo"
             >
               {isCollapsed ? "+" : "−"}
