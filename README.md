@@ -1,4 +1,4 @@
-# ApaMind 0.9.2
+# ApaMind 0.9.3
 
 Editor local de mapas mentais para Windows, macOS e Linux. O workspace fica no armazenamento
 local do aplicativo; links HTTP(S) abrem no navegador padrão e anexos locais são abertos pelo
@@ -85,7 +85,7 @@ neste ambiente o esbuild falha ao remover temporários na pasta padrão do Windo
 desktop, o instalador sai em `src-tauri\target\release\bundle\nsis\`. O primeiro build Rust pode
 levar vários minutos.
 
-A configuração do app está em `src-tauri/tauri.conf.json`: nome `APAMIND`, versão `0.9.2`,
+A configuração do app está em `src-tauri/tauri.conf.json`: nome `APAMIND`, versão `0.9.3`,
 identificador `com.apamind.desktop`. O direcionamento do bundle Windows fica em
 `src-tauri/tauri.windows.conf.json` (somente `nsis`, com `installMode: currentUser`), usando a
 configuração por plataforma do Tauri. Os instaladores são artefatos locais; este repositório não
@@ -118,23 +118,28 @@ src/
 ├── core/       domínio puro: modelo, templates, layout, geometria, validação, referências
 ├── storage/    workspace (fila de gravação), recuperação, import/ e export/
 ├── ui/         tokens visuais (paletas, formas, classes semânticas, rótulos)
-├── components/ Modal, ConfirmDialog, Toast, Icon, NodeView, NodeToolbar, AppControls, RecoveryDialog
-└── App.tsx     interface: canvas, inspetor, modais, atalhos
+├── components/ Modal, ConfirmDialog, Toast, Icon, NodeView, NodeToolbar, Inspector, Sidebar,
+│               AttachmentDialogs, AttachmentPreview, TemplatePreview, AppControls, RecoveryDialog
+└── App.tsx     interface: canvas, estado do workspace, modais e atalhos
 ```
 
 - `src/core/` não importa `storage`, `ui` nem APIs do host — há um teste de arquitetura garantindo isso.
 - O contrato do arquivo de workspace está em `docs/contracts/workspace.schema.json`.
-- `src-tauri/src/lib.rs` inicializa os plugins Rust (FS, Opener, log) e o portão de fechamento;
+- `src-tauri/src/lib.rs` inicializa os plugins Rust (FS, Opener, Dialog, log) e o portão de fechamento;
   `src-tauri/capabilities/default.json` define o menor escopo de permissões.
+- `src/nativeFiles.ts` é a única porta para o sistema operacional no frontend (seletor de arquivos,
+  "salvar como", arrastar-e-soltar e prévia de imagem). Sem Tauri, cada função devolve `null` e o app
+  segue funcionando no navegador.
 
 ## Funcionalidades
 
 - Mapas, nós, conexões, templates, layouts, desfazer/refazer, notas, Markdown e checklists.
 - Edição por teclado: `Tab` cria filho, `Enter` cria irmão, `Shift+Tab` vai ao pai, `F2` renomeia,
   `Esc` cancela; barra flutuante de ações no nó selecionado e painel de atalhos em `Ctrl+/`.
-- Links HTTP(S), anexos e referências a outros mapas.
+- Links HTTP(S), anexos e referências a outros mapas. Anexar não exige digitar caminho: o seletor do
+  sistema escolhe o arquivo, arrastar-e-soltar sobre um cartão anexa ao nó e imagens ganham miniatura.
 - Importação: JSON, Markdown, FreeMind, XMind e OPML.
-- Exportação: JSON, Markdown, SVG, PNG, HTML e impressão.
+- Exportação: JSON, Markdown, SVG, PNG, HTML e impressão — com "salvar como" do sistema no desktop.
 - Temas, fundos, busca, sidebar e minimapa.
 
 Para intercambiar mapas com todas as informações, use JSON ou Backup Total. Markdown é um formato
@@ -158,7 +163,14 @@ arquivos referenciados não são incluídos no backup.
   rejeitados. Links de notas passam pelo mesmo caminho validado.
 - A abertura de arquivos continua limitada pelas permissões Tauri e validações de caminho.
   Não adicione `opener:default`, curingas de filesystem ou comandos shell para contornar bloqueios.
-- A CSP restringe `default-src`, `base-uri`, `object-src`, `frame-ancestors` e `form-action`.
+- O plugin **Dialog** entrou na 0.9.3 só com `dialog:allow-open` e `dialog:allow-save`: mensagens e
+  confirmações nativas (`dialog:default`) continuam fora, porque o app tem diálogos próprios.
+- Gravar exportações usa `fs:allow-write-file` restrito a `$DOCUMENT`, `$DOWNLOAD`, `$DESKTOP` e
+  `$PICTURE` — as mesmas pastas que o Opener já podia abrir. Nada de `$HOME/**` ou `**`.
+- A prévia de imagem local usa o protocolo de asset, habilitado no mesmo escopo dessas quatro pastas;
+  arquivos fora delas mostram o ícone do tipo em vez da miniatura.
+- A CSP restringe `default-src`, `base-uri`, `object-src`, `frame-ancestors` e `form-action`; o asset
+  protocol entra apenas em `img-src`.
 - Antes de desinstalar, reinstalar ou mover o workspace, exporte um Backup Total para fora do
   projeto e preserve os arquivos referenciados por anexos.
 

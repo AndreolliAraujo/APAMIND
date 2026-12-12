@@ -79,7 +79,7 @@ depende do botão direito.
 - Galeria de templates com miniatura (reaproveitando `PresetPreview`) + "mapa em branco".
 - Cortável se estourar: seta/rótulo na conexão.
 
-## 0.9.2 — "Arquivos sem digitar caminho" (B1 + D1)
+## 0.9.3 — "Arquivos sem digitar caminho" (B1 + D1)
 
 - Plugin `dialog` do Tauri com escopo mínimo em `src-tauri/capabilities/default.json` (revisão de
   segurança obrigatória; sem shell, sem curinga de filesystem).
@@ -89,7 +89,7 @@ depende do botão direito.
 - D1: extrair `Inspector` e `Sidebar` do `App.tsx`; estado continua no `App`.
 - **Aceite:** anexar, abrir e visualizar um arquivo sem nunca digitar `C:\`.
 
-## 0.9.3 — "Ler e apresentar" (C)
+## 0.9.4 — "Ler e apresentar" (C)
 
 - Alternador **Mapa / Outline**; outline editável com `Tab`/`Shift+Tab` e `Ctrl+↑/↓`.
 - Modo foco (`Ctrl+.`).
@@ -97,7 +97,7 @@ depende do botão direito.
 - Exportar PDF via impressão do sistema ("Imprimir → Salvar como PDF"), sem biblioteca nova.
 - **Aceite:** abrir mapa, ir ao outline, voltar, apresentar e gerar PDF.
 
-## 0.9.4 — "Biblioteca" (B2 + D2)
+## 0.9.5 — "Biblioteca" (B2 + D2)
 
 - Campos opcionais no workspace: `favorite`, `folderId` e lista de pastas; atualizar
   `docs/contracts/workspace.schema.json` e os testes de integridade.
@@ -193,4 +193,29 @@ espaço em disco e limpeza de órfãos. Só entra se o uso real mostrar necessid
   2.394.292 bytes, SHA-256 `0C2FED6470F239C0A43C82B598FC27D2E6A3EC292025F427FA9AEE150FD4B295`.
 - Branch `feat/0.9.2` publicada (empilhada na `feat/0.9.1`); PR a abrir em
   `https://github.com/AndreolliAraujo/APAMIND/pull/new/feat/0.9.2`.
-- Próxima: **0.9.3 (B1 + D1)**.
+
+## 0.9.3 — registros de execução
+
+- **2026-12-12** — tag `rollback/pre-0.9.3` criada; branch `feat/0.9.3` (empilhada na 0.9.2).
+- **B1 (arquivos sem digitar caminho)**: plugin `dialog` do Tauri registrado em `lib.rs` e liberado
+  apenas com `dialog:allow-open` e `dialog:allow-save`; `fs:allow-write-file` restrito a
+  `$DOCUMENT`, `$DOWNLOAD`, `$DESKTOP` e `$PICTURE`; protocolo de asset habilitado no mesmo escopo
+  (com `protocol-asset` no `Cargo.toml`) só para `img-src` da CSP. O diálogo de anexo ganhou
+  "Escolher…" filtrado por tipo, arrastar-e-soltar (nativo no desktop, com explicação no navegador)
+  e miniatura de imagem; exportações passaram pelo "salvar como" do sistema, com o download do
+  navegador como reserva e aviso do resultado em `Toast`.
+- **D1 (extração)**: `Inspector` e `Sidebar` viraram componentes; `App.tsx` caiu de 3.949 para
+  3.607 linhas já com a funcionalidade nova dentro. `AttachmentDialogs` e `AttachmentPreview`
+  receberam o que era exclusivo de anexo, e `src/nativeFiles.ts` concentrou o acesso ao sistema.
+- **Desvios registrados**: prévia embutida de **PDF** ficou de fora. Renderizar PDF exigiria um
+  motor próprio (biblioteca nova, peso no bundle) ou liberar `frame-src` na CSP — e o WebView2 não
+  renderiza PDF dentro de frame de forma confiável. A lista de anexos mostra o ícone do tipo e o
+  botão "Abrir" entrega o arquivo ao visualizador do sistema. Ficou registrado como corte, não como
+  pendência.
+- **Verificação**: 293 testes verdes (41 novos: `nativeFiles`, `attachmentPaths`, `Inspector`,
+  `Sidebar`, `AttachmentDialogs` e dois fluxos de anexo no `App`). `securityConfig.test.ts` agora
+  trava o escopo novo (diálogo sem `default`, gravação só nas quatro pastas, asset só em `img-src`).
+  `cargo check` validou a configuração e as permissões; layout dos diálogos conferido por print no
+  navegador.
+- Próxima: **0.9.4 (C — ler e apresentar)**.
+

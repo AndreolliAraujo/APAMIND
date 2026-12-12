@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.9.3 — 2026-12-12
+
+Anexar arquivos deixou de exigir digitar caminho. O formato do workspace não mudou (nenhum campo
+novo); mapas existentes abrem e salvam exatamente como antes.
+
+### Anexos sem digitar caminho
+
+- **Seletor do sistema (desktop)**: o diálogo de anexo ganhou "Escolher…", que abre o seletor nativo
+  de arquivos já filtrado pelo tipo (imagem, PDF, vídeo, áudio, documento, planilha). O caminho, o
+  nome e o tipo do anexo são preenchidos a partir do arquivo escolhido; URL digitada ou colada
+  mantém o tipo escolhido.
+- **Arrastar-e-soltar**: soltar arquivos sobre um cartão anexa ao nó (vários de uma vez, com
+  duplicados ignorados); com o diálogo de anexo aberto, o arquivo preenche os campos dele. No
+  desktop os caminhos vêm do evento nativo da janela; no navegador, onde o caminho não existe, a
+  interface explica a limitação em vez de abrir o arquivo e sair do app.
+- **Prévia**: imagens aparecem em miniatura na lista de anexos do nó e no diálogo de inserção
+  (arquivo local via protocolo de asset, ou endereço http(s)); PDF e demais tipos mostram o ícone,
+  porque renderizar PDF exigiria um motor próprio ou afrouxar a CSP.
+- **Aviso de pasta**: se o arquivo escolhido estiver fora de Documentos, Downloads, Área de
+  Trabalho, Imagens, Vídeos e Músicas, o diálogo avisa antes de anexar — o app só consegue abrir
+  arquivos dessas pastas.
+
+### Exportação
+
+- **"Salvar como" nativo**: JSON, Backup Total, Markdown, SVG, PNG e HTML passam pelo diálogo do
+  sistema e gravam onde o usuário escolher. Sem desktop (ou se o diálogo não existir), continua o
+  download do navegador. O resultado vira um aviso: caminho salvo, download iniciado, destino
+  negado ou nada (cancelado).
+- **Cópias de recuperação** seguem o mesmo caminho.
+
+### Técnico
+
+- `Inspector` e `Sidebar` saíram do `App.tsx` (pacote D1): 651 linhas removidas do arquivo, estado
+  continua no `App` e os componentes recebem nó, mapa e ações por props.
+- Diálogos de anexo e a miniatura também viraram componentes (`AttachmentDialogs`,
+  `AttachmentPreview`), para o `App.tsx` não crescer com a funcionalidade nova.
+- `src/nativeFiles.ts` concentra o acesso ao sistema (seletor, salvar, arrastar-e-soltar, asset).
+  Sem Tauri, cada função devolve um caminho alternativo — nada quebra no navegador.
+- **Permissões**: plugin `dialog` apenas com `allow-open`/`allow-save`; `fs:allow-write-file`
+  restrito a quatro pastas pessoais; protocolo de asset no mesmo escopo. Justificativa no README.
+- 293 testes verdes (41 novos), incluindo os de permissão que travam esse escopo.
+
 ## 0.9.2 — 2026-12-12
 
 Correções do acabamento entregue na 0.9.1 e modelos novos de linha reta.
