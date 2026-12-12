@@ -146,4 +146,8 @@ espaço em disco e limpeza de órfãos. Só entra se o uso real mostrar necessid
 - **Desvios registrados**: `EdgeLayer` ficou para a 0.9.1 (a geometria de aresta muda lá de qualquer
   forma) e o botão "cor" da barra flutuante virou "estilo", que abre o inspetor — evita um popover
   novo só para escolher tom.
+- **Instalador da 0.9.0** (não assinado): `src-tauri/target/release/bundle/nsis/APAMIND_0.9.0_x64-setup.exe`,
+  2.394.554 bytes, SHA-256 `CF9F057D801B50CE025D94A892B9163A7F024B248BBF82AAA2D1F86A29C4BAB7`.
+- Branch `feat/0.9.0` publicada; PR a abrir em
+  `https://github.com/AndreolliAraujo/APAMIND/pull/new/feat/0.9.0`.
 - Próxima: **0.9.1 (A2)**.
