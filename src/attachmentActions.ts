@@ -1,11 +1,12 @@
 import type { Attachment, Workspace } from "./core/model";
-import { validateAttachmentTarget } from "./attachmentSecurity";
+import { normalizeAttachmentInput, validateAttachmentTarget } from "./attachmentSecurity";
 
 export interface AttachmentOpenRuntime {
   workspace: Workspace;
   switchMap: (mapId: string) => void;
   alert: (message: string) => void;
-  confirm: (message: string) => boolean;
+  /** Pode ser assíncrono: a interface usa o diálogo próprio do app. */
+  confirm: (message: string) => boolean | Promise<boolean>;
   tauri?: unknown;
   openBrowserUrl: (url: string) => void;
 }
@@ -34,8 +35,11 @@ export async function openAttachment(att: Attachment, runtime: AttachmentOpenRun
 
   // Extensões bloqueadas e validação de esquema/caminho ficam em um único
   // lugar (attachmentSecurity.validateAttachmentTarget) para não divergirem.
-  const extension = raw.split(/[?#]/)[0].split(/[/\\]/).pop()?.toLowerCase() ?? "";
-  const target = validateAttachmentTarget(raw, att.type === "url");
+  // A extensão usa o texto normalizado para que `"C:\a\b.docx"` (aspas do
+  // "Copiar como caminho") ainda seja comparado como `.docx`.
+  const normalized = normalizeAttachmentInput(raw);
+  const extension = normalized.split(/[?#]/)[0].split(/[/\\]/).pop()?.toLowerCase() ?? "";
+  const target = validateAttachmentTarget(normalized, att.type === "url");
   if (target.kind === "invalid") {
     runtime.alert(`Abertura bloqueada: ${target.reason}`);
     return;
@@ -81,9 +85,9 @@ export async function openAttachment(att: Attachment, runtime: AttachmentOpenRun
     const allowed = allowedByType[att.type];
     if (allowed.length && extension && !allowed.includes(extension)) {
       if (
-        !runtime.confirm(
+        !(await runtime.confirm(
           `Atenção: arquivo "${extension}" não corresponde ao tipo declarado "${att.type}". Tentar abrir mesmo assim?`,
-        )
+        ))
       )
         return;
     }

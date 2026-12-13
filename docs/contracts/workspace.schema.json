@@ -8,12 +8,26 @@
   "additionalProperties": true,
   "properties": {
     "active": { "type": "string", "description": "Id do mapa ativo." },
+    "folders": {
+      "type": "array",
+      "description": "Pastas da biblioteca (0.9.6), de um nível. Ausente = sem pastas.",
+      "items": { "$ref": "#/$defs/folder" }
+    },
     "maps": {
       "type": "array",
       "items": { "$ref": "#/$defs/map" }
     }
   },
   "$defs": {
+    "folder": {
+      "type": "object",
+      "required": ["id", "name"],
+      "additionalProperties": true,
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" }
+      }
+    },
     "map": {
       "type": "object",
       "required": ["id", "title", "template", "ts", "nodes", "edges"],
@@ -24,12 +38,15 @@
         "template": {
           "enum": [
             "Modelo A", "Radial", "Hierarquico", "Fluxograma", "Arvore",
-            "Arvore Direita", "Arvore Esquerda", "Organograma", "Espinha de Peixe",
-            "Livre", "Kanban", "Timeline"
+            "Arvore Direita", "Arvore Esquerda", "Organograma", "EAP",
+            "Fluxo Vertical", "Espinha de Peixe", "Livre", "Kanban",
+            "Timeline", "Minimalista"
           ]
         },
         "ts": { "type": "string", "format": "date-time" },
         "schemaVersion": { "type": "integer" },
+        "favorite": { "type": "boolean", "description": "Marcado como favorito na biblioteca (0.9.6)." },
+        "folderId": { "type": "string", "description": "Pasta da biblioteca (id em folders). Ausente = sem pasta." },
         "collapsedIds": { "type": "array", "items": { "type": "string" } },
         "nodes": { "type": "array", "items": { "$ref": "#/$defs/node" } },
         "edges": { "type": "array", "items": { "$ref": "#/$defs/edge" } }
@@ -53,7 +70,8 @@
         "tone": { "type": "integer", "minimum": 0 },
         "shape": { "enum": ["card", "rect", "circle", "capsule", "hex"] },
         "scale": { "type": "number" },
-        "borderColor": { "type": "string" }
+        "borderColor": { "type": "string" },
+        "lineColor": { "type": "string", "description": "Cor propria das conexoes que saem do no; ausente = tom." }
       }
     },
     "edge": {

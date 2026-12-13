@@ -1,6 +1,11 @@
 // Helpers compartilhados dos exportadores.
 
+import { saveBlobAs, type SaveOutcome } from "../../nativeFiles";
+
+export type { SaveOutcome };
+
 // ── Helpers ───────────────────────────────────────────────────────
+/** Download do navegador (o caminho usado na versão web e como reserva). */
 export function download(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -9,6 +14,20 @@ export function download(blob: Blob, name: string) {
   a.click();
   // Revoke tardio: alguns navegadores (Safari antigo) precisam da URL viva até o download iniciar
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/**
+ * Salva um arquivo exportado.
+ *
+ * No desktop abre o "salvar como" do sistema e grava onde o usuário escolher;
+ * se o diálogo não existir ou falhar, cai no download do navegador, que é o
+ * comportamento antigo. O retorno permite à interface dizer o que aconteceu.
+ */
+export async function saveFile(blob: Blob, name: string, filters: { name: string; extensions: string[] }[] = []) {
+  const outcome: SaveOutcome = await saveBlobAs(blob, name, filters);
+  if (outcome.kind === "path" || outcome.kind === "cancelled") return outcome;
+  download(blob, name);
+  return outcome.kind === "failed" ? outcome : ({ kind: "browser" } as SaveOutcome);
 }
 
 export function safeName(name: string) {

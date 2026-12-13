@@ -16,9 +16,11 @@ dados ficam no armazenamento local do aplicativo; não há serviço remoto.
 src/
 ├── core/          model, templates, layout, geometry, validation, references  (puro)
 ├── storage/       workspace, recovery, import/, export/                        (I/O)
-├── ui/            theme (paletas, formas, classes)
-├── components/    AppControls, RecoveryDialog, ErrorBoundary
-└── App.tsx        interface (canvas, inspetor, modais, atalhos)
+├── ui/            theme (paletas, formas, classes) e labels
+├── components/    Modal, Toast, Icon, NodeView, Inspector, Sidebar, AttachmentDialogs,
+│                  AttachmentPreview, AppControls, RecoveryDialog, ErrorBoundary
+├── nativeFiles.ts ponte com o sistema (seletor, salvar como, drag-drop, asset) — opcional
+└── App.tsx        interface (canvas, estado do workspace, modais, atalhos)
 ```
 
 - Regra de dependência: `ui → storage → core`. `core/` não importa `storage`, `ui`, `@tauri-apps`,
@@ -26,7 +28,7 @@ src/
   `src/architecture.test.ts` — não é convenção, é teste.
 - Contrato do arquivo de workspace: `docs/contracts/workspace.schema.json` (referência; o validador
   executável é `core/validation.ts` + `storage/recovery.ts`).
-- Rust: `src-tauri/src/lib.rs` só inicializa plugins (FS, Opener, log) e o portão de fechamento;
+- Rust: `src-tauri/src/lib.rs` só inicializa plugins (FS, Opener, Dialog, log) e o portão de fechamento;
   a lógica vive no frontend.
 
 ## Decisões vigentes
@@ -65,8 +67,12 @@ src/
 
 ### Segurança
 
-- Capability com escopo mínimo: FS restrito a `workspace.json` e `workspace.json.tmp-*`; Opener com
-  `http://*`/`https://*` e pastas padrão do usuário. Sem shell, sem processos externos.
+- Capability com escopo mínimo: FS restrito a `workspace.json` e `workspace.json.tmp-*` para o
+  workspace, mais `fs:allow-write-file` em `$DOCUMENT`/`$DOWNLOAD`/`$DESKTOP`/`$PICTURE` para as
+  exportações; Opener com `http://*`/`https://*` e pastas padrão do usuário; Dialog apenas com
+  `allow-open`/`allow-save`. Sem shell, sem processos externos, sem `dialog:default`.
+- O protocolo de asset (prévia de imagem de anexo) está habilitado exatamente no escopo dessas
+  quatro pastas e entra só em `img-src`; arquivo fora delas mostra o ícone do tipo.
 - CSP: `default-src 'self'`, `base-uri 'none'`, `object-src 'none'`, `frame-ancestors 'none'`,
   `form-action 'none'`, `script-src 'self'`.
 - `withGlobalTauri` permanece habilitado conscientemente: a migração para `@tauri-apps/api` exige

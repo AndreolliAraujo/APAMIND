@@ -1,5 +1,5 @@
 import type { MMap } from "../../core/model";
-import { download, escMarkdownInline, safeName } from "./files";
+import { saveFile, escMarkdownInline, safeName } from "./files";
 
 // ── Export Markdown ───────────────────────────────────────────────
 export function exportMarkdown(map: MMap) {
@@ -28,5 +28,5 @@ export function exportMarkdown(map: MMap) {
   const root = map.nodes[0];
   if (root) walk(root.id);
   const blob = new Blob([md], { type: "text/markdown" });
-  download(blob, `${safeName(map.title)}.md`);
+  return saveFile(blob, `${safeName(map.title)}.md`, [{ name: "Markdown", extensions: ["md"] }]);
 }

@@ -90,6 +90,8 @@ export function validateMMap(raw: unknown): { ok: true; map: MMap } | { ok: fals
       return { ok: false, error: `Nó '${n.id}' com scale inválido` };
     if (n.borderColor !== undefined && typeof n.borderColor !== "string")
       return { ok: false, error: `Nó '${n.id}' com borderColor inválido` };
+    if (n.lineColor !== undefined && typeof n.lineColor !== "string")
+      return { ok: false, error: `Nó '${n.id}' com lineColor inválido` };
     if (typeof n.title !== "string") return { ok: false, error: `Nó '${n.id}' sem 'title'` };
     if (!isFiniteNumber(n.x) || !isFiniteNumber(n.y)) return { ok: false, error: `Nó '${n.id}' com x/y inválido` };
   }
@@ -168,6 +170,28 @@ export function validateWorkspaceIntegrity(ws: Workspace): WorkspaceIssue[] {
     return issues;
   }
 
+  // Pastas da biblioteca (0.9.6): opcionais, de um nível, com id único.
+  const folderIds = new Set<string>();
+  if (ws.folders !== undefined) {
+    if (!Array.isArray(ws.folders)) {
+      add("bad-folders", "Campo folders deve ser lista.", "folders");
+    } else {
+      ws.folders.forEach((folder, fi) => {
+        const fat = `folders[${fi}]`;
+        if (!folder || typeof folder !== "object") {
+          add("bad-folder", "Pasta inválida.", fat);
+          return;
+        }
+        if (typeof folder.id !== "string" || folder.id === "") add("bad-folder-id", "Pasta sem id.", `${fat}.id`);
+        else if (folderIds.has(folder.id))
+          add("duplicate-folder-id", `Id de pasta duplicado: ${folder.id}.`, `${fat}.id`);
+        else folderIds.add(folder.id);
+        if (typeof folder.name !== "string" || folder.name.trim() === "")
+          add("bad-folder-name", "Pasta sem nome.", `${fat}.name`);
+      });
+    }
+  }
+
   const mapIds = new Set<string>();
   ws.maps.forEach((map, mi) => {
     const at = `maps[${mi}]`;
@@ -180,6 +204,13 @@ export function validateWorkspaceIntegrity(ws: Workspace): WorkspaceIssue[] {
     else mapIds.add(map.id);
 
     if (typeof map.title !== "string") add("bad-map-title", "Mapa sem título.", `${at}.title`);
+    if (map.favorite !== undefined && typeof map.favorite !== "boolean")
+      add("bad-map-favorite", "Campo favorite deve ser booleano.", `${at}.favorite`);
+    if (map.folderId !== undefined) {
+      if (typeof map.folderId !== "string") add("bad-map-folder", "Campo folderId deve ser texto.", `${at}.folderId`);
+      else if (!folderIds.has(map.folderId))
+        add("unknown-map-folder", `Pasta inexistente: ${map.folderId}.`, `${at}.folderId`);
+    }
     if (!Array.isArray(map.nodes)) {
       add("bad-nodes", "Campo nodes deve ser lista.", `${at}.nodes`);
       return;
@@ -203,6 +234,8 @@ export function validateWorkspaceIntegrity(ws: Workspace): WorkspaceIssue[] {
       if (typeof node.title !== "string") add("bad-node-title", "Nó sem título.", `${nat}.title`);
       if (!Number.isFinite(node.x) || !Number.isFinite(node.y)) add("bad-node-position", "Nó sem posição válida.", nat);
       if (typeof node.tone !== "number" || !Number.isFinite(node.tone)) add("bad-node-tone", "Nó sem tom válido.", nat);
+      if (node.lineColor !== undefined && typeof node.lineColor !== "string")
+        add("bad-node-line-color", "Cor de linha inválida.", `${nat}.lineColor`);
       if (
         node.attachments !== undefined &&
         (!Array.isArray(node.attachments) ||

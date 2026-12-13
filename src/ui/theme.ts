@@ -1,6 +1,7 @@
 // Tokens visuais: paletas, formas e classes Tailwind.
 
-import type { NodeShape } from "../core/model";
+import { hexToRgba } from "../backgrounds";
+import type { MNode, NodeShape } from "../core/model";
 
 export const TONES = [
   // Row 1 — Cool
@@ -67,4 +68,29 @@ export function shapeClass(s: NodeShape) {
     default:
       return "rounded-2xl";
   }
+}
+
+/** Fundo do bloco de ícone do nó (gradiente por tom; transparente = sem fundo). */
+export function iconBg(tone: number, isDark: boolean) {
+  const t = TONES[tone % TONES.length];
+  if (!t) return isDark ? "bg-white/8 border border-white/20 backdrop-blur-sm" : "bg-black/5 border border-black/12";
+  return `bg-gradient-to-br ${t}`;
+}
+
+/** Cor hexadecimal vinda da paleta ou do seletor nativo. */
+export const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+
+/**
+ * Cor da conexão que sai do nó. A ordem é: cor de linha própria (válida), tom do
+ * nó, cor padrão da interface. O tom 16 é o sentinel "transparente": sem cor.
+ */
+export function branchStroke(node: Pick<MNode, "tone" | "lineColor">, isDark: boolean, hover: boolean): string {
+  const explicit = node.lineColor;
+  const custom = explicit && HEX_COLOR.test(explicit) ? explicit : undefined;
+  const hex = custom ?? TONE_HEX[node.tone];
+  if (!hex || hex === "transparent" || !HEX_COLOR.test(hex)) {
+    if (hover) return isDark ? "rgba(165,180,252,0.85)" : "rgba(79,70,229,0.75)";
+    return isDark ? "rgba(165,180,252,0.4)" : "rgba(79,70,229,0.3)";
+  }
+  return hexToRgba(hex, hover ? 0.95 : isDark ? 0.6 : 0.5);
 }

@@ -3,6 +3,7 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import DOMPurify from "dompurify";
 import {
   type MMap,
@@ -14,9 +15,7 @@ import {
   type EdgeStyle,
   type LayoutPresetId,
   type Workspace,
-  TEMPLATES,
   ATTACH_TYPES,
-  ATTACH_ICONS,
   uid,
   clamp,
   mkNode,
@@ -24,10 +23,13 @@ import {
 } from "./core/model";
 import { collectBrokenMapLinks, countMapReferences, normalizeReferenceKey } from "./core/references";
 import { edgePath } from "./core/geometry";
-import { TONES, TONE_HEX, SHAPES, shapeClass } from "./ui/theme";
+import { edgeAnchors, nodeBox } from "./core/nodeMetrics";
+import { TONES, branchStroke, iconBg } from "./ui/theme";
 import { createMap } from "./core/templates";
+import { indentOutlineNode, insertOutlineSibling, moveOutlineNode, outdentOutlineNode } from "./core/outline";
 import { PRESETS, presetById, presetDecoration, presetEdgePath, timelineAxisY } from "./core/presets";
 import { PresetPreview } from "./components/PresetPreview";
+import { TemplatePreview } from "./components/TemplatePreview";
 import {
   loadWs,
   saveWs,
@@ -53,8 +55,17 @@ import {
 import { importFile } from "./storage/import";
 import { createCloseGuard, type CloseFailureStage, type CloseGuard } from "./closeGuard";
 import { createCloseProtectionController, isWebDevelopmentMode, type CloseProtectionStatus } from "./closeProtection";
-import { normalizeSchemeLessWebAddress } from "./attachmentSecurity";
+import { normalizeAttachmentInput, normalizeSchemeLessWebAddress } from "./attachmentSecurity";
 import { openAttachment } from "./attachmentActions";
+import { baseName, droppedFilePath, inferAttachType } from "./attachmentPaths";
+import {
+  defaultPickFolder,
+  isDesktopApp,
+  isPathReachable,
+  listenFileDrop,
+  pickFilePath,
+  type DropEvent,
+} from "./nativeFiles";
 import {
   addNodeToMap,
   applyEdgeRoutingToAllEdges,
@@ -77,8 +88,7 @@ import {
   rgbaToHex,
   type BackgroundPreset,
 } from "./backgrounds";
-import { MINIMAL_NODE_WIDTH, MINIMAL_THEME, isMinimalTemplate, minimalNodeClass, minimalNodeColor } from "./ui/minimal";
-import { MinimalNodeBody } from "./components/MinimalNodeBody";
+import { MINIMAL_THEME, isMinimalTemplate } from "./ui/minimal";
 import {
   minimalEdgeFor,
   minimalEdgeHorizontal,
@@ -86,8 +96,23 @@ import {
   minimalHiddenCount,
   minimalTipId,
 } from "./core/minimal";
-import { CloseFailureDialog, ColorInput, CtxBtn, EmojiPicker } from "./components/AppControls";
+import { CloseFailureDialog, ColorInput, CtxBtn } from "./components/AppControls";
+import { AttachmentInsertDialog, NodeAttachmentsDialog } from "./components/AttachmentDialogs";
+import { NodeView, type NodeActions } from "./components/NodeView";
+import { NodeToolbar } from "./components/NodeToolbar";
+import { OutlineView } from "./components/OutlineView";
+import { PresentationView } from "./components/PresentationView";
+import { PrintSheet } from "./components/PrintSheet";
+import { Library } from "./components/Library";
+import { AppHeader } from "./components/AppHeader";
+import { Inspector } from "./components/Inspector";
+import { Sidebar } from "./components/Sidebar";
 import { RecoveryDialog } from "./components/RecoveryDialog";
+import { Modal, ConfirmDialog } from "./components/Modal";
+import { ToastViewport, toastError, toastInfo, toastSuccess } from "./components/Toast";
+import { Icon } from "./components/Icon";
+import { buttonClass, fieldClass, panelClass } from "./ui/tokens";
+import { TEMPLATE_GROUPS, TEMPLATE_LABELS, templateLabel } from "./ui/labels";
 
 // ── Types ──────────────────────────────────────────────────────────
 
@@ -117,13 +142,31 @@ type CtxMenu = {
 // Rótulos da geometria da conexão usados no menu de contexto.
 const ROUTING_LABELS: Record<EdgeRouting, string> = { curve: "Curva", straight: "Reta", ortho: "Ortogonal" };
 
-// ── Markdown renderer (simple) ─────────────────────────────────────
+// Painel de atalhos (Ctrl+/). Lista única: a mesma que a interface exibe.
+const SHORTCUTS: { keys: string; action: string }[] = [
+  { keys: "Tab", action: "Criar nó filho e editar" },
+  { keys: "Enter", action: "Criar nó irmão e editar" },
+  { keys: "Shift+Tab", action: "Ir para o nó pai" },
+  { keys: "F2", action: "Renomear nó selecionado" },
+  { keys: "Esc", action: "Cancelar edição / limpar seleção" },
+  { keys: "Delete", action: "Excluir seleção" },
+  { keys: "Ctrl+C / Ctrl+V", action: "Copiar / colar nós" },
+  { keys: "Ctrl+D", action: "Duplicar seleção" },
+  { keys: "Ctrl+Z / Ctrl+Shift+Z", action: "Desfazer / refazer" },
+  { keys: "Ctrl+A", action: "Selecionar tudo" },
+  { keys: "Ctrl+F", action: "Buscar nós" },
+  { keys: "Ctrl+I", action: "Abrir/fechar inspetor" },
+  { keys: "Ctrl+N", action: "Notas do nó" },
+  { keys: "Ctrl+L", action: "Inserir link/anexo" },
+  { keys: "Ctrl+/", action: "Mostrar/ocultar atalhos" },
+  { keys: "Ctrl+Shift+E", action: "Alternar mapa / estrutura" },
+  { keys: "Ctrl+.", action: "Modo foco (sair com Esc)" },
+  { keys: "Ctrl+Shift+A", action: "Apresentar o mapa" },
+  { keys: "Ctrl+Shift+B", action: "Abrir a biblioteca de mapas" },
+  { keys: "F", action: "Ajustar o mapa à tela" },
+];
 
-function iconBg(tone: number, isDark: boolean) {
-  const t = TONES[tone % TONES.length];
-  if (!t) return isDark ? "bg-white/8 border border-white/20 backdrop-blur-sm" : "bg-black/5 border border-black/12";
-  return `bg-gradient-to-br ${t}`;
-}
+// ── Markdown renderer (simple) ─────────────────────────────────────
 
 function escapeHtml(s: string) {
   const AMP = String.fromCharCode(38);
@@ -299,6 +342,8 @@ export default function App() {
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [editField, setEditField] = useState<"title" | "note" | "markdown">("title");
+  // Nó que a biblioteca pediu para abrir: aplicado depois que o mapa carrega.
+  const pendingFocusRef = useRef<string | null>(null);
 
   // Collapse state — inicializado do mapa ativo e persistido nele
   const [collapsed, setCollapsed] = useState(() => new Set<string>(map.collapsedIds ?? []));
@@ -312,11 +357,19 @@ export default function App() {
     }
   }, [map.id, map.collapsedIds]);
 
+  // Trocar de mapa volta ao canvas: a estrutura lida é sempre a do mapa aberto.
+  useEffect(() => {
+    setView("map");
+    setPresenting(false);
+  }, [map.id]);
+
   // Drag / connect
   const dragRef = useRef<DragInfo>(null);
   const [connectLine, setConnectLine] = useState<{ sourceId: string; mx: number; my: number } | null>(null);
   const [lassoRect, setLassoRect] = useState<{ sx: number; sy: number; ex: number; ey: number } | null>(null);
   const [cursor, setCursor] = useState<"grab" | "grabbing" | "crosshair" | "default">("grab");
+  // Guias de alinhamento exibidas durante o arrasto (coordenadas de mundo).
+  const [guides, setGuides] = useState<{ x: number | null; y: number | null }>({ x: null, y: null });
 
   // Context menu & modals
   const [ctx, setCtx] = useState<CtxMenu>(null);
@@ -325,8 +378,19 @@ export default function App() {
   const [showModal, setShowModal] = useState(false);
   const [draftTitle, setDraftTitle] = useState("");
   const [draftTpl, setDraftTpl] = useState<TemplateName>("Modelo A");
+  const [draftBlank, setDraftBlank] = useState(false);
   const [showExport, setShowExport] = useState(false);
   const [showImport, setShowImport] = useState(false);
+  // Visão ativa: mapa (canvas) ou estrutura (outline). Preferência de sessão —
+  // não entra no workspace, então mapa antigo continua abrindo igual.
+  const [view, setView] = useState<"map" | "outline">("map");
+  // Modo foco: só o mapa (ou a estrutura) na tela, sem cabeçalho, painel e
+  // inspetor. Também é preferência de sessão e sai com Esc.
+  const [focusMode, setFocusMode] = useState(false);
+  // Apresentação nó a nó (Ctrl+Shift+A). Camada de leitura, não altera o mapa.
+  const [presenting, setPresenting] = useState(false);
+  // Biblioteca de mapas (Ctrl+Shift+B): favoritos, pastas, busca e miniaturas.
+  const [libraryOpen, setLibraryOpen] = useState(false);
 
   // UI states
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -337,6 +401,7 @@ export default function App() {
   const [showNotesModal, setShowNotesModal] = useState(false);
   const [showBgPanel, setShowBgPanel] = useState(false);
   const [showLayoutModal, setShowLayoutModal] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchIdx, setSearchIdx] = useState(0);
@@ -359,6 +424,34 @@ export default function App() {
 
   // Clipboard
   const [clipboard, setClipboard] = useState<MapClipboard | null>(null);
+
+  // Confirmação assíncrona (substitui window.confirm). Uma pergunta por vez;
+  // abrir outra resolve a anterior como "cancelado" para não ficar pendurada.
+  const [confirmRequest, setConfirmRequest] = useState<{
+    title: string;
+    message: string;
+    confirmLabel?: string;
+    danger?: boolean;
+  } | null>(null);
+  const confirmResolver = useRef<((value: boolean) => void) | null>(null);
+  function askConfirm(request: {
+    title: string;
+    message: string;
+    confirmLabel?: string;
+    danger?: boolean;
+  }): Promise<boolean> {
+    return new Promise((resolve) => {
+      confirmResolver.current?.(false);
+      confirmResolver.current = resolve;
+      setConfirmRequest(request);
+    });
+  }
+  function resolveConfirm(value: boolean) {
+    const resolve = confirmResolver.current;
+    confirmResolver.current = null;
+    setConfirmRequest(null);
+    resolve?.(value);
+  }
 
   // Undo / redo
   const [history, setHistory] = useState(createMapHistory);
@@ -519,7 +612,7 @@ export default function App() {
         try {
           await preserveRecoveryCopy(conflict.file.raw, String(Date.now()));
         } catch (e) {
-          window.alert(`Não foi possível preservar o arquivo atual: ${String(e)}`);
+          toastError(`Não foi possível preservar o arquivo atual: ${String(e)}`);
           return;
         }
       }
@@ -535,7 +628,7 @@ export default function App() {
   }
 
   function exportRecovery() {
-    if (conflict) exportRecoveryCopies(conflict);
+    if (conflict) void reportExport("Cópias de recuperação", exportRecoveryCopies(conflict));
   }
 
   function closeWithoutChanges() {
@@ -563,19 +656,19 @@ export default function App() {
 
   // ── Fit to view on map change ────────────────────────
   // fitView lê refs e estado derivado; incluí-lo nas deps reexecutaria a cada render.
+  // Quando a biblioteca pede um nó, o foco nele vence o "ajustar à tela".
   useEffect(() => {
-    requestAnimationFrame(fitView);
+    requestAnimationFrame(() => {
+      if (applyPendingFocus()) return;
+      fitView();
+    });
   }, [map.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Theme helpers ────────────────────────────────────
   const bg = isDark ? "text-slate-100" : "text-slate-900";
-  const panel = isDark
-    ? "border-white/10 bg-white/[.04] backdrop-blur-2xl"
-    : "border-black/8 bg-white/70 backdrop-blur-2xl";
-  const inp = isDark ? "border-white/10 bg-white/5 text-white" : "border-black/10 bg-white text-slate-900";
-  const btn = isDark
-    ? "border-white/10 bg-white/5 hover:bg-white/10 text-slate-200"
-    : "border-black/10 bg-white hover:bg-slate-50 text-slate-700";
+  const panel = panelClass(isDark);
+  const inp = fieldClass(isDark);
+  const btn = buttonClass(isDark);
   // Modelo ativo: define o desenho das conexões e a decoração de fundo.
   const activePreset = presetById(map.layoutPreset);
   const decorationAxisY = activePreset?.edgeStyle === "timeline" ? timelineAxisY(map.nodes) : 0;
@@ -720,18 +813,50 @@ export default function App() {
   }
 
   // ── Node / edge actions ──────────────────────────────
-  function addNodeAt(x: number, y: number, parentId?: string) {
+  function addNodeAt(
+    x: number,
+    y: number,
+    parentId?: string,
+    options: { startEditing?: boolean; title?: string; note?: string; tone?: number } = {},
+  ) {
     pushUndo();
-    const n = mkNode("Nova ideia", "Duplo clique para editar", x, y, TONES.length - 1);
+    const n = mkNode(options.title ?? "Nova ideia", options.note ?? "", x, y, options.tone ?? TONES.length - 1);
     updMap((m) => ({ ...addNodeToMap(m, n, parentId), ts: new Date().toISOString() }));
     setSel(new Set([n.id]));
+    setEditField("title");
+    if (options.startEditing !== false) setEditId(n.id);
   }
 
-  function addChildNode(parentId: string) {
+  // Filhos nascem à direita do pai, alternando acima/abaixo para não empilhar.
+  function childSlot(parentId: string) {
     const p = nodeMap.get(parentId);
-    if (!p) return;
-    const a = Math.random() * Math.PI * 2;
-    addNodeAt(p.x + Math.cos(a) * 200, p.y + Math.sin(a) * 150, parentId);
+    if (!p) return null;
+    const existing = map.edges.filter((e) => e.source === parentId).length;
+    const offset = existing === 0 ? 0 : (existing % 2 === 1 ? 1 : -1) * Math.ceil(existing / 2) * 92;
+    return { x: p.x + 250, y: p.y + offset };
+  }
+
+  function addChildNode(parentId: string, options: { startEditing?: boolean } = {}) {
+    const slot = childSlot(parentId);
+    const parent = nodeMap.get(parentId);
+    if (!slot || !parent) return;
+    // O filho herda o tom do pai: o ramo nasce com uma cor só, sem escolha manual.
+    addNodeAt(slot.x, slot.y, parentId, { startEditing: options.startEditing ?? true, tone: parent.tone });
+  }
+
+  // Irmão herda o pai do nó; raiz sem pai ganha um vizinho livre.
+  function addSiblingNode(id: string, options: { startEditing?: boolean } = {}) {
+    const node = nodeMap.get(id);
+    if (!node) return;
+    const parentId = parentMap.get(id);
+    if (!parentId) {
+      addNodeAt(node.x + 260, node.y + 140, undefined, {
+        startEditing: options.startEditing ?? true,
+        tone: node.tone,
+      });
+      return;
+    }
+    addNodeAt(node.x, node.y + 96, parentId, { startEditing: options.startEditing ?? true, tone: node.tone });
   }
 
   function deleteNodes(ids: Set<string>) {
@@ -818,16 +943,24 @@ export default function App() {
 
   // ── Attachments ──────────────────────────────────────
   function addAttachment(nodeId: string, type: Attachment["type"]) {
-    // Abre modal de inserção
+    // Abre modal de inserção com os campos limpos (evita herdar o arquivo anterior).
+    setAttachPath("");
+    setAttachName("");
+    setAttachOutsideScope(false);
+    attachNameTouchedRef.current = false;
     setAttachModal({ nodeId, type });
   }
 
   function confirmAttach(path: string, name: string) {
     if (!attachModal) return;
-    const storedPath = attachModal.type === "url" ? (normalizeSchemeLessWebAddress(path) ?? path) : path;
+    // Remove aspas de envolvimento antes de gravar, para que o anexo já fique
+    // utilizável (o validador também normaliza, cobrindo dados antigos).
+    const normalized = normalizeAttachmentInput(path);
+    const storedPath =
+      attachModal.type === "url" ? (normalizeSchemeLessWebAddress(normalized) ?? normalized) : normalized;
     const existing = nodeMap.get(attachModal.nodeId)?.attachments ?? [];
     if (existing.some((item) => normalizeReferenceKey(item.path) === normalizeReferenceKey(storedPath))) {
-      window.alert("Este destino já está anexado a este nó.");
+      toastInfo("Este destino já está anexado a este nó.");
       return;
     }
     pushUndo();
@@ -854,8 +987,9 @@ export default function App() {
     await openAttachment(att, {
       workspace: ws,
       switchMap,
-      alert: (message) => window.alert(message),
-      confirm: (message) => window.confirm(message),
+      alert: (message) => toastError(message),
+      confirm: (message) =>
+        askConfirm({ title: "Confirmar abertura", message, confirmLabel: "Abrir mesmo assim", danger: true }),
       tauri: (window as any).__TAURI__,
       openBrowserUrl: (url) => {
         window.open(url, "_blank", "noopener,noreferrer");
@@ -873,6 +1007,161 @@ export default function App() {
   const [attachModal, setAttachModal] = useState<{ nodeId: string; type: Attachment["type"] } | null>(null);
   const [attachPath, setAttachPath] = useState("");
   const [attachName, setAttachName] = useState("");
+  // Aviso antecipado: o arquivo escolhido está fora das pastas que o app abre.
+  const [attachOutsideScope, setAttachOutsideScope] = useState(false);
+  // O nome só é sobrescrito pelo arquivo escolhido enquanto o usuário não digitar o seu.
+  const attachNameTouchedRef = useRef(false);
+
+  // ── Anexos: caminho, arrastar-e-soltar e "salvar como" ──
+  const desktopApp = isDesktopApp();
+  const scopeCheckRef = useRef(0);
+
+  /** Preenche caminho/nome a partir de um arquivo escolhido ou solto na janela. */
+  function applyPickedPath(picked: string) {
+    const value = picked.trim();
+    if (!value) return;
+    setAttachPath(value);
+    // Trocar de arquivo precisa trocar o nome junto; só um nome digitado à mão
+    // pelo usuário é preservado.
+    if (!attachNameTouchedRef.current) setAttachName(baseName(value));
+    const inferred = inferAttachType(value);
+    // Endereço web mantém o tipo escolhido: abrir URL e abrir arquivo são
+    // caminhos diferentes no `openAttachment`.
+    if (inferred && !/^(https?|mailto):/i.test(value)) {
+      setAttachModal((current) => (current ? { ...current, type: inferred } : current));
+    }
+    const isLocal = /^(?:[a-z]:[\\/]|\\\\|\/\/|file:)/i.test(value);
+    if (!isLocal) {
+      setAttachOutsideScope(false);
+      return;
+    }
+    const token = ++scopeCheckRef.current;
+    void isPathReachable(value)
+      .then((reachable) => {
+        if (scopeCheckRef.current === token) setAttachOutsideScope(!reachable);
+      })
+      .catch(() => undefined);
+  }
+
+  /** Abre o seletor do sistema (desktop) e preenche o anexo. */
+  async function pickAttachFile() {
+    if (!attachModal) return;
+    const category = ATTACH_TYPES.find((item) => item.type === attachModal.type);
+    const filters =
+      attachModal.type === "url" || attachModal.type === "map" || !category?.accept
+        ? []
+        : [
+            {
+              name: category.label,
+              extensions: category.accept.split(",").map((ext) => ext.trim().replace(/^\./, "")),
+            },
+          ];
+    const start = await defaultPickFolder();
+    const picked = await pickFilePath(filters, start);
+    if (picked) applyPickedPath(picked);
+  }
+
+  /** Arquivos soltos dentro da janela (desktop entrega o caminho; web não). */
+  function handleAttachFiles(files: FileList) {
+    const list = Array.from(files);
+    const located = list.map((file) => ({ file, path: droppedFilePath(file) })).find((item) => item.path);
+    if (!located?.path) {
+      toastInfo("O navegador não informa o caminho do arquivo. Use o app desktop ou cole o caminho no campo.");
+      return;
+    }
+    // Com o diálogo de anexo aberto, o arquivo preenche os campos dele.
+    if (attachModal) {
+      applyPickedPath(located.path);
+      return;
+    }
+    // Solto no canvas sem caminho utilizável: anexa ao cartão selecionado.
+    const target = sel.size === 1 ? (nodeMap.get([...sel][0]) ?? null) : null;
+    if (!target) {
+      toastInfo("Selecione um cartão para anexar o arquivo arrastado.");
+      return;
+    }
+    attachPathsToNode(target.id, [located.path]);
+  }
+
+  /** Anexa os caminhos a um nó (usado pelo soltar no canvas). */
+  function attachPathsToNode(nodeId: string, paths: string[]) {
+    const node = nodeMap.get(nodeId);
+    if (!node) return;
+    const existing = node.attachments ?? [];
+    const known = new Set(existing.map((item) => normalizeReferenceKey(item.path)));
+    const added: Attachment[] = [];
+    let skipped = 0;
+    for (const raw of paths) {
+      const path = normalizeAttachmentInput(raw);
+      if (!path) continue;
+      const key = normalizeReferenceKey(path);
+      if (known.has(key)) {
+        skipped += 1;
+        continue;
+      }
+      known.add(key);
+      added.push({
+        id: uid("att"),
+        type: inferAttachType(path) ?? "doc",
+        name: baseName(path) || "Arquivo",
+        path,
+      });
+    }
+    if (added.length === 0) {
+      toastInfo(skipped ? "Esses arquivos já estão anexados a este nó." : "Nenhum arquivo para anexar.");
+      return;
+    }
+    pushUndo();
+    updateNodeFn(nodeId, { attachments: [...existing, ...added] });
+    const label = added.length === 1 ? "1 anexo adicionado" : `${added.length} anexos adicionados`;
+    toastSuccess(`${label} a "${node.title}".`);
+  }
+
+  /** Cartão sob um ponto da tela (para o soltar no canvas). */
+  function nodeAtPoint(screenX: number, screenY: number) {
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!rect) return null;
+    if (screenX < rect.left || screenX > rect.right || screenY < rect.top || screenY > rect.bottom) return null;
+    const world = screenToWorld(screenX, screenY);
+    return (
+      map.nodes.find((node) => {
+        const box = nodeBox(node);
+        return Math.abs(world.x - node.x) <= box.width / 2 && Math.abs(world.y - node.y) <= box.height / 2;
+      }) ?? null
+    );
+  }
+
+  function handleFileDrop(event: DropEvent) {
+    if (event.type !== "drop" || event.paths.length === 0) return;
+    // Com o diálogo de anexo aberto, o arquivo vai para ele.
+    if (attachModal) {
+      applyPickedPath(event.paths[0]);
+      return;
+    }
+    const target =
+      (event.point ? nodeAtPoint(event.point.x, event.point.y) : null) ??
+      (sel.size === 1 ? (nodeMap.get([...sel][0]) ?? null) : null);
+    if (!target) {
+      toastInfo("Solte o arquivo sobre um cartão para anexar a ele.");
+      return;
+    }
+    attachPathsToNode(target.id, event.paths);
+  }
+  const fileDropRef = useRef<(event: DropEvent) => void>(() => {});
+  fileDropRef.current = handleFileDrop;
+
+  useEffect(() => {
+    let dispose: (() => void) | null = null;
+    let cancelled = false;
+    void listenFileDrop((event) => fileDropRef.current(event)).then((unlisten) => {
+      if (cancelled) unlisten?.();
+      else dispose = unlisten;
+    });
+    return () => {
+      cancelled = true;
+      dispose?.();
+    };
+  }, []);
 
   // ── Canvas helpers ───────────────────────────────────
   function screenToWorld(sx: number, sy: number) {
@@ -905,8 +1194,33 @@ export default function App() {
   }
 
   // ── Import / Export UI ───────────────────────────────
+  /**
+   * Conta o que aconteceu na exportação. O "salvar como" nativo devolve um
+   * resultado em vez de baixar silenciosamente, então a interface precisa dizer
+   * onde o arquivo foi parar (ou que o usuário cancelou).
+   */
+  function reportExport(label: string, result: Promise<unknown> | unknown) {
+    Promise.resolve(result)
+      .then((outcome) => {
+        if (!outcome || typeof outcome !== "object") return; // nada a exportar
+        const { kind, path, error } = outcome as { kind?: string; path?: string; error?: string };
+        if (kind === "path") toastSuccess(`${label}: salvo em ${path}`);
+        else if (kind === "browser") toastInfo(`${label}: arquivo enviado para os downloads do navegador.`);
+        else if (kind === "failed")
+          toastError(
+            `${label}: não foi possível gravar no local escolhido (${error}). O arquivo foi baixado pelo navegador.`,
+          );
+        // "cancelled": o usuário fechou o diálogo de propósito; nada a avisar.
+      })
+      .catch((error) => toastError(`${label}: falhou (${String(error)})`));
+  }
+
+  function runExport(label: string, action: () => Promise<unknown>) {
+    setShowExport(false);
+    void reportExport(label, action());
+  }
   async function handleImport(file: File) {
-    const fail = (message: string) => alert(`Falha ao importar "${file.name}":\n\n${message}`);
+    const fail = (message: string) => toastError(`Falha ao importar "${file.name}":\n\n${message}`);
     const succeed = (map: MMap) => {
       setWs((w) => {
         const next = { active: map.id, maps: [...w.maps, map] };
@@ -924,7 +1238,14 @@ export default function App() {
       return;
     }
     if (result.kind === "backup") {
-      if (!confirm(`Este arquivo contém ${result.maps.length} mapa(s). Deseja importar todos?`)) return;
+      if (
+        !(await askConfirm({
+          title: "Importar backup",
+          message: `Este arquivo contém ${result.maps.length} mapa(s). Deseja importar todos?`,
+          confirmLabel: "Importar todos",
+        }))
+      )
+        return;
       setWs((w) => {
         const next = { active: result.maps[0].id, maps: [...w.maps, ...result.maps] };
         void saveWs(next);
@@ -941,6 +1262,7 @@ export default function App() {
   function openCreateModal() {
     setDraftTitle(`Novo mapa ${ws.maps.length + 1}`);
     setDraftTpl("Modelo A");
+    setDraftBlank(false);
     setShowModal(true);
   }
 
@@ -949,7 +1271,9 @@ export default function App() {
     // O tema nasce com o mapa: Minimalista tem o seu próprio, os demais herdam
     // o tema atual — e isso não altera o tema dos outros mapas.
     const theme = isMinimal ? { dark: false, background: MINIMAL_BACKGROUND } : { dark: isDark, background };
-    const m = { ...createMap(draftTitle.trim() || `Novo mapa ${ws.maps.length + 1}`, draftTpl), theme };
+    const base = createMap(draftTitle.trim() || `Novo mapa ${ws.maps.length + 1}`, draftTpl);
+    // "Mapa em branco" parte do mesmo objeto, mas sem nós nem conexões.
+    const m = draftBlank ? { ...base, nodes: [], edges: [], theme } : { ...base, theme };
     if (isMinimal) {
       setIsDark(false);
       setBackground(MINIMAL_BACKGROUND);
@@ -975,19 +1299,20 @@ export default function App() {
     setHistory(createMapHistory());
   }
 
-  function deleteMap(id: string) {
+  async function deleteMap(id: string) {
     const current = wsRef.current;
     const target = current.maps.find((m) => m.id === id);
     if (!target) return;
     const references = countMapReferences(current.maps, id);
     const referenceWarning =
       references > 0 ? `\n\nAtenção: ${references} link(s) em outros mapas apontam para ele e ficarão quebrados.` : "";
-    if (
-      !window.confirm(
-        `Excluir o mapa "${target.title}"? A exclusão de um mapa não pode ser desfeita.${referenceWarning}`,
-      )
-    )
-      return;
+    const confirmed = await askConfirm({
+      title: "Excluir mapa",
+      message: `Excluir o mapa "${target.title}"? A exclusão de um mapa não pode ser desfeita.${referenceWarning}`,
+      confirmLabel: "Excluir mapa",
+      danger: true,
+    });
+    if (!confirmed) return;
     const wasActive = current.active === id;
     const newWs = removeMapFromWorkspace(current, id);
     if (newWs === current) return;
@@ -1038,8 +1363,30 @@ export default function App() {
       const v = vpRef.current;
       const wx = (e.clientX - r.left - v.x) / v.zoom;
       const wy = (e.clientY - r.top - v.y) / v.zoom;
-      const nx = wx + d.ox,
-        ny = wy + d.oy;
+      let nx = wx + d.ox;
+      let ny = wy + d.oy;
+
+      // Encaixe e guias: alinha o centro do nó arrastado ao centro de um vizinho
+      // próximo. Só para arrasto individual; em grupo o encaixe atrapalharia.
+      let gx: number | null = null;
+      let gy: number | null = null;
+      if (d.initials.size === 1) {
+        const current = wsRef.current.maps.find((m) => m.id === wsRef.current.active);
+        const threshold = 6 / v.zoom;
+        for (const other of current?.nodes ?? []) {
+          if (d.initials.has(other.id)) continue;
+          if (Math.abs(other.x - nx) <= threshold) {
+            nx = other.x;
+            gx = other.x;
+          }
+          if (Math.abs(other.y - ny) <= threshold) {
+            ny = other.y;
+            gy = other.y;
+          }
+        }
+      }
+      setGuides((prev) => (prev.x === gx && prev.y === gy ? prev : { x: gx, y: gy }));
+
       const orig = d.initials.get(d.nodeId)!;
       const ddx = nx - orig.x,
         ddy = ny - orig.y;
@@ -1103,6 +1450,7 @@ export default function App() {
         applyDragFrame();
       }
       const d = dragRef.current;
+      if (d?.type === "drag") setGuides({ x: null, y: null });
       if (d?.type === "lasso") {
         const r = canvasRef.current?.getBoundingClientRect();
         if (r) {
@@ -1173,15 +1521,335 @@ export default function App() {
     };
   }, []);
 
+  // ── Outline (visão de estrutura) ─────────────────────
+  // Trocar de visão encerra a edição inline e fecha popups do canvas: nada fica
+  // "aberto" numa tela que não está mais na frente.
+  function changeView(next: "map" | "outline") {
+    setEditId(null);
+    setCtx(null);
+    setSearchOpen(false);
+    setView(next);
+  }
+
+  // Apresentação começa no nó selecionado (ou na raiz). Mapa vazio avisa em vez
+  // de abrir uma tela sem conteúdo.
+  function openPresentation() {
+    if (map.nodes.length === 0) {
+      toastInfo("Este mapa não tem tópicos para apresentar.");
+      return;
+    }
+    setEditId(null);
+    setCtx(null);
+    setSearchOpen(false);
+    setInspectorOpen(false);
+    setPresenting(true);
+  }
+
+  // Cada operação é pura (src/core/outline.ts) e passa pelo histórico: Ctrl+Z
+  // desfaz Tab, Shift+Tab e a troca de ordem, como qualquer edição do canvas.
+  function outlineStructure(operation: (current: MMap) => MMap | null) {
+    const current = wsRef.current.maps.find((m) => m.id === wsRef.current.active);
+    if (!current) return;
+    const next = operation(current);
+    if (!next || next === current) return;
+    pushUndo();
+    updMap(() => next);
+  }
+
+  function addOutlineSibling(nodeId: string) {
+    const node = nodeMap.get(nodeId);
+    if (!node) return;
+    // Irmão nasce abaixo do atual, herda o tom do ramo e fica em edição no outline.
+    const created = mkNode("Nova ideia", "", node.x, node.y + 96, node.tone);
+    outlineStructure((current) => insertOutlineSibling(current, nodeId, created));
+    setSel(new Set([created.id]));
+    setEditId(null);
+  }
+
+  // ── Biblioteca de mapas ──────────────────────────────
+  // Centraliza um nó depois que o mapa/canvas está pronto. Usado ao trocar de
+  // mapa pela biblioteca e quando o nó está no mapa já aberto.
+  function applyPendingFocus(): boolean {
+    const nodeId = pendingFocusRef.current;
+    if (!nodeId) return false;
+    const current = wsRef.current;
+    const active = current.maps.find((entry) => entry.id === current.active);
+    const node = active?.nodes.find((entry) => entry.id === nodeId);
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!node || !rect) return false;
+    pendingFocusRef.current = null;
+    const zoom = 1.2;
+    setVp({ x: rect.width / 2 - node.x * zoom, y: rect.height / 2 - node.y * zoom, zoom });
+    setSel(new Set([node.id]));
+    return true;
+  }
+
+  function openMapFromLibrary(mapId: string) {
+    setLibraryOpen(false);
+    if (mapId !== map.id) switchMap(mapId);
+  }
+
+  function openNodeFromLibrary(mapId: string, nodeId: string) {
+    setLibraryOpen(false);
+    pendingFocusRef.current = nodeId;
+    // O nó selecionado precisa do canvas: se estava na estrutura, volta ao mapa.
+    if (view !== "map") changeView("map");
+    if (mapId !== map.id) {
+      switchMap(mapId);
+      return;
+    }
+    requestAnimationFrame(() => {
+      if (!applyPendingFocus()) fitView();
+    });
+  }
+
+  function toggleFavoriteMap(mapId: string) {
+    setWs((w) => ({
+      ...w,
+      maps: w.maps.map((entry) => {
+        if (entry.id !== mapId) return entry;
+        if (entry.favorite) {
+          const next = { ...entry };
+          delete next.favorite;
+          return next;
+        }
+        return { ...entry, favorite: true };
+      }),
+    }));
+  }
+
+  function setMapFolder(mapId: string, folderId: string | null) {
+    setWs((w) => ({
+      ...w,
+      maps: w.maps.map((entry) => {
+        if (entry.id !== mapId) return entry;
+        if (!folderId) {
+          const next = { ...entry };
+          delete next.folderId;
+          return next;
+        }
+        return { ...entry, folderId };
+      }),
+    }));
+  }
+
+  function createFolder(name: string): string | null {
+    const trimmed = name.trim();
+    if (!trimmed) return null;
+    const folder = { id: uid("folder"), name: trimmed.slice(0, 80) };
+    setWs((w) => ({ ...w, folders: [...(w.folders ?? []), folder] }));
+    return folder.id;
+  }
+
+  function renameFolder(folderId: string, name: string) {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    setWs((w) => ({
+      ...w,
+      folders: (w.folders ?? []).map((entry) =>
+        entry.id === folderId ? { ...entry, name: trimmed.slice(0, 80) } : entry,
+      ),
+    }));
+  }
+
+  async function deleteFolder(folderId: string) {
+    const current = wsRef.current;
+    const folder = (current.folders ?? []).find((entry) => entry.id === folderId);
+    if (!folder) return;
+    const count = current.maps.filter((entry) => entry.folderId === folderId).length;
+    const confirmed = await askConfirm({
+      title: "Excluir pasta",
+      message:
+        `Excluir a pasta "${folder.name}"?` +
+        (count > 0 ? ` ${count === 1 ? "O mapa dela volta" : `Os ${count} mapas dela voltam`} para "Sem pasta".` : ""),
+      confirmLabel: "Excluir pasta",
+      danger: true,
+    });
+    if (!confirmed) return;
+    setWs((w) => ({
+      ...w,
+      folders: (w.folders ?? []).filter((entry) => entry.id !== folderId),
+      maps: w.maps.map((entry) => {
+        if (entry.folderId !== folderId) return entry;
+        const next = { ...entry };
+        delete next.folderId;
+        return next;
+      }),
+    }));
+  }
+
+  // ── Barra superior ───────────────────────────────────
+  // A barra virou componente (D2); o estado da edição do título e da busca de
+  // nós continua aqui, e estes helpers são a intenção que ela devolve.
+  function commitMapTitle() {
+    if (mapTitleDraft.trim()) updMap((m) => ({ ...m, title: mapTitleDraft.trim() }));
+    setEditingMapTitle(false);
+  }
+
+  function toggleNodeSearch() {
+    setSearchOpen((open) => !open);
+    setSearchQuery("");
+    setSearchIdx(0);
+  }
+
+  function changeNodeSearch(value: string) {
+    setSearchQuery(value);
+    setSearchIdx(0);
+  }
+
+  function closeNodeSearch() {
+    setSearchOpen(false);
+    setSearchQuery("");
+    setSearchIdx(0);
+  }
+
+  function focusNodeOnCanvas(nodeId: string) {
+    const node = nodeMap.get(nodeId);
+    if (!node) return;
+    setSel(new Set([nodeId]));
+    setInspectorOpen(false);
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const zoom = 1.2;
+    setVp({ x: rect.width / 2 - node.x * zoom, y: rect.height / 2 - node.y * zoom, zoom });
+  }
+
+  function stepNodeSearch() {
+    if (searchResults.length === 0) return;
+    const next = (searchIdx + 1) % searchResults.length;
+    setSearchIdx(next);
+    focusNodeOnCanvas(searchResults[next].id);
+  }
+
+  function pickNodeSearch(nodeId: string) {
+    focusNodeOnCanvas(nodeId);
+    setSearchOpen(false);
+    setSearchQuery("");
+    setSearchIdx(0);
+  }
+
   // ── Keyboard shortcuts ───────────────────────────────
   // O listener é registrado uma única vez, mas sempre chama o handler do render
   // atual (via ref). Sem isso, as closures ficavam presas ao primeiro render e
   // Ctrl+Z/C/V/D e Esc operavam sobre estado vazio/antigo.
+  //
+  // `modalOpenRef` impede que atalhos do canvas (Enter, Tab, Delete) ajam por
+  // trás de um diálogo aberto — Enter dentro de um modal é do modal.
+  const modalOpenRef = useRef(false);
+  modalOpenRef.current =
+    showModal ||
+    showExport ||
+    showImport ||
+    showNotesModal ||
+    showChecklistModal ||
+    showLayoutModal ||
+    showBgPanel ||
+    shortcutsOpen ||
+    !!attachModal ||
+    !!nodeAttachModal ||
+    !!confirmRequest ||
+    presenting ||
+    libraryOpen;
   const keyHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {});
   useEffect(() => {
     keyHandlerRef.current = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement).tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      const target = e.target as HTMLElement;
+      const tag = target.tagName;
+      // Componentes interativos (botões, campos, links) têm prioridade: Enter e
+      // Tab ali pertencem ao controle, não ao canvas.
+      if (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "BUTTON" ||
+        tag === "SELECT" ||
+        tag === "A" ||
+        target.isContentEditable
+      )
+        return;
+
+      // A apresentação cuida das próprias teclas (setas, Esc, Home/End); nenhum
+      // atalho do canvas age por trás dela.
+      if (presenting) return;
+
+      // Biblioteca: funciona como alternador mesmo aberta.
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        if (libraryOpen) setLibraryOpen(false);
+        else if (!modalOpenRef.current) setLibraryOpen(true);
+        return;
+      }
+
+      // O painel de atalhos precisa funcionar como alternador mesmo aberto.
+      if ((e.ctrlKey || e.metaKey) && e.key === "/") {
+        e.preventDefault();
+        setShortcutsOpen((open) => !open);
+        return;
+      }
+      if (modalOpenRef.current) return;
+
+      // Apresentação nó a nó, a partir do nó selecionado.
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "a") {
+        e.preventDefault();
+        openPresentation();
+        return;
+      }
+
+      // Modo foco: alterna nas duas visões e não toca no mapa.
+      if ((e.ctrlKey || e.metaKey) && e.key === ".") {
+        e.preventDefault();
+        setFocusMode((on) => !on);
+        return;
+      }
+
+      // Alternador de visão. Vale nas duas telas; com diálogo aberto, não.
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "e") {
+        e.preventDefault();
+        changeView(view === "map" ? "outline" : "map");
+        return;
+      }
+      if (view === "outline") {
+        // No outline as teclas pertencem ao campo em foco (tratadas no
+        // OutlineView). Aqui sobra o Esc para voltar ao mapa quando o foco está
+        // fora de uma linha; nenhum atalho de canvas age por trás.
+        if (e.key === "Escape") {
+          e.preventDefault();
+          changeView("map");
+        }
+        return;
+      }
+
+      // Edição por teclado, no padrão dos editores de mapa mental.
+      if (e.key === "Tab" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        const s = selRef.current;
+        if (s.size === 1) {
+          e.preventDefault();
+          if (e.shiftKey) {
+            const parent = parentMap.get([...s][0]);
+            if (parent) setSel(new Set([parent]));
+          } else {
+            addChildNode([...s][0], { startEditing: true });
+          }
+        }
+        return;
+      }
+      if (e.key === "Enter" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        const s = selRef.current;
+        if (s.size === 1) {
+          e.preventDefault();
+          addSiblingNode([...s][0], { startEditing: true });
+        }
+        return;
+      }
+      if (e.key === "F2") {
+        const s = selRef.current;
+        if (s.size === 1) {
+          e.preventDefault();
+          setEditField("title");
+          setEditId([...s][0]);
+        }
+        return;
+      }
+
       if (e.key === "Delete" || e.key === "Backspace") {
         const s = selRef.current;
         if (s.size > 0) {
@@ -1200,34 +1868,26 @@ export default function App() {
         }
       }
       if (e.key === "Escape") {
-        // Modais têm prioridade — fecha qualquer modal aberto antes
-        const anyModalOpen = !!(
-          showModal ||
-          showExport ||
-          showImport ||
-          showNotesModal ||
-          showChecklistModal ||
-          showLayoutModal ||
-          showBgPanel ||
-          attachModal ||
-          nodeAttachModal ||
-          ctx
-        );
-        if (anyModalOpen) {
-          setShowModal(false);
-          setShowExport(false);
-          setShowImport(false);
-          setShowNotesModal(false);
-          setShowChecklistModal(false);
-          setShowLayoutModal(false);
-          setShowBgPanel(false);
-          setAttachModal(null);
-          setNodeAttachModal(null);
+        // Diálogos modais cuidam do próprio Escape (Modal). Aqui ficam apenas os
+        // elementos que vivem no canvas.
+        if (ctx) {
           setCtx(null);
           return;
         }
+        if (searchOpen) {
+          setSearchOpen(false);
+          setSearchQuery("");
+          return;
+        }
+        if (editId) {
+          setEditId(null);
+          return;
+        }
+        if (focusMode) {
+          setFocusMode(false);
+          return;
+        }
         setSel(new Set());
-        setEditId(null);
         setCtx(null);
       }
       if ((e.ctrlKey || e.metaKey) && e.key === "a") {
@@ -1375,6 +2035,67 @@ export default function App() {
     setCtx({ x: e.clientX, y: e.clientY, edgeId: id });
   }
 
+  // ── Ações do nó (identidade estável) ─────────────────
+  // O NodeView é memoizado; para o memo funcionar, este objeto precisa ter a
+  // mesma identidade entre renders. Os handlers mudam a cada render, então o
+  // objeto estável delega para o ref, que sempre aponta para o render atual.
+  const nodeHandlersRef = useRef<NodeActions | null>(null);
+  nodeHandlersRef.current = {
+    onMouseDown: (ev, id) => onNodeDown(ev, id),
+    onClick: (ev, id) => {
+      if (!dragRef.current) onNodeClick(ev, id);
+    },
+    onDoubleClick: (ev, id) => onNodeDblClick(ev, id),
+    onContextMenu: (ev, id) => onNodeCtx(ev, id),
+    onHandleDown: (ev, id) => onHandleDown(ev, id),
+    onKeySelect: (id) => {
+      setSel(new Set([id]));
+      setInspectorOpen(true);
+    },
+    onDelete: (id) => deleteNodes(new Set([id])),
+    onToggleCollapse: (id) => toggleCollapse(id),
+    onOpenAttachments: (id) => setNodeAttachModal(id),
+    onChangeTitle: (id, value) => updateNodeFn(id, { title: value }),
+    onEndEdit: () => setEditId(null),
+    onInlineKeyDown: (ev, id) => handleInlineTitleKey(ev, id),
+  };
+  const nodeActions = useMemo<NodeActions>(
+    () => ({
+      onMouseDown: (ev, id) => nodeHandlersRef.current!.onMouseDown(ev, id),
+      onClick: (ev, id) => nodeHandlersRef.current!.onClick(ev, id),
+      onDoubleClick: (ev, id) => nodeHandlersRef.current!.onDoubleClick(ev, id),
+      onContextMenu: (ev, id) => nodeHandlersRef.current!.onContextMenu(ev, id),
+      onHandleDown: (ev, id) => nodeHandlersRef.current!.onHandleDown(ev, id),
+      onKeySelect: (id) => nodeHandlersRef.current!.onKeySelect(id),
+      onDelete: (id) => nodeHandlersRef.current!.onDelete(id),
+      onToggleCollapse: (id) => nodeHandlersRef.current!.onToggleCollapse(id),
+      onOpenAttachments: (id) => nodeHandlersRef.current!.onOpenAttachments(id),
+      onChangeTitle: (id, value) => nodeHandlersRef.current!.onChangeTitle(id, value),
+      onEndEdit: () => nodeHandlersRef.current!.onEndEdit(),
+      onInlineKeyDown: (ev, id) => nodeHandlersRef.current!.onInlineKeyDown(ev, id),
+    }),
+    [],
+  );
+
+  // Enter confirma e sai; Escape sai; Tab confirma e cria um filho já em edição.
+  function handleInlineTitleKey(ev: ReactKeyboardEvent<HTMLInputElement>, id: string) {
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      setEditId(null);
+      return;
+    }
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      setEditId(null);
+      return;
+    }
+    if (ev.key === "Tab") {
+      ev.preventDefault();
+      setEditId(null);
+      addChildNode(id, { startEditing: true });
+    }
+  }
+
   // ── Minimap ──────────────────────────────────────────
   const mmBounds = useMemo(() => {
     const vis = map.nodes.filter((n) => visibleSet.has(n.id));
@@ -1507,7 +2228,7 @@ export default function App() {
 
   return (
     <main
-      className={`min-h-screen overflow-hidden font-sans transition-colors duration-300 ${bg}`}
+      className={`h-screen overflow-hidden font-sans transition-colors duration-300 ${bg}`}
       style={{
         backgroundColor: minimal ? MINIMAL_THEME.background : isDark ? background.baseDark : background.baseLight,
       }}
@@ -1543,1154 +2264,445 @@ export default function App() {
         </div>
       )}
 
-      <div className="relative flex min-h-screen">
+      <div className="relative flex h-full min-h-0">
         {/* ─── SIDEBAR ──────────────────────────────── */}
-        {sidebarOpen && (
-          <aside className={`hidden lg:flex w-72 shrink-0 flex-col border-r ${panel}`}>
-            {/* Logo */}
-            <div className="flex items-center gap-3 px-5 pt-5 pb-4">
-              <div className="h-10 w-10 rounded-2xl bg-gradient-to-br from-indigo-400 to-violet-600 shadow-lg shadow-indigo-500/25 flex items-center justify-center text-lg font-bold text-white">
-                A
-              </div>
-              <div>
-                <p className="text-sm font-bold tracking-widest text-indigo-300">APAMIND</p>
-                <p className="text-xs text-slate-500">Editor de mapas mentais</p>
-              </div>
-            </div>
+        {sidebarOpen && !focusMode && (
+          <Sidebar
+            isDark={isDark}
+            maps={ws.maps}
+            activeMapId={map.id}
+            onSelect={switchMap}
+            onDelete={(mapId) => void deleteMap(mapId)}
+            onNewMap={openCreateModal}
+            onShortcuts={() => setShortcutsOpen(true)}
+          />
+        )}
 
-            <div className={`mx-5 h-px ${isDark ? "bg-white/6" : "bg-black/6"}`} />
-
-            {/* Novo mapa */}
-            <div className="px-4 mt-4">
-              <button
-                onClick={openCreateModal}
-                className="w-full rounded-2xl bg-gradient-to-r from-indigo-500 to-violet-500 px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-indigo-500/20 hover:opacity-90 transition"
-              >
-                + Novo mapa
-              </button>
-            </div>
-
-            {/* Meus mapas */}
-            <div className="px-4 mt-5 flex-1 min-h-0">
-              <p
-                className={`text-[11px] font-semibold uppercase tracking-widest mb-2 ${isDark ? "text-slate-500" : "text-slate-400"}`}
-              >
-                Meus mapas ({ws.maps.length})
-              </p>
-              <div className="space-y-0.5 max-h-44 overflow-y-auto pr-1 custom-scroll">
-                {ws.maps.map((m) => (
-                  <div
-                    key={m.id}
-                    className={`group flex items-center rounded-xl px-3 py-2 text-sm cursor-pointer transition ${m.id === map.id ? "bg-indigo-500/90 text-white shadow" : isDark ? "text-slate-300 hover:bg-white/5" : "text-slate-600 hover:bg-black/5"}`}
-                  >
-                    <button onClick={() => switchMap(m.id)} className="flex-1 text-left truncate text-[13px]">
-                      {m.title}
-                    </button>
-                    <button
-                      onClick={(ev) => {
-                        ev.stopPropagation();
-                        deleteMap(m.id);
-                      }}
-                      className="opacity-0 group-hover:opacity-50 hover:!opacity-100 ml-1 text-xs px-1"
-                    >
-                      ✕
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className={`mx-5 mt-4 h-px ${isDark ? "bg-white/6" : "bg-black/6"}`} />
-
-            {/* Atalhos */}
-            <div className="px-4 mt-4 pb-5">
-              <p
-                className={`text-[11px] font-semibold uppercase tracking-widest mb-2.5 ${isDark ? "text-slate-500" : "text-slate-400"}`}
-              >
-                Atalhos
-              </p>
-              <div
-                className={`text-[12px] space-y-1.5 leading-relaxed ${isDark ? "text-slate-400" : "text-slate-500"}`}
-              >
-                <p>
-                  <b>Shift+arrastar</b> fundo → selecionar grupo
-                </p>
-                <p>
-                  <b>Clique</b> nó → selecionar · <b>Duplo clique</b> → Inspetor
-                </p>
-                <p>
-                  <b>Ctrl+I</b> → abrir/fechar Inspetor · <b>Ctrl+N</b> → notas
-                </p>
-                <p>
-                  <b>Botão direito</b> → menu de contexto
-                </p>
-                <p>
-                  <b>Scroll</b> → zoom · <b>Arrastar fundo</b> → pan
-                </p>
-                <p>
-                  <b>Ctrl+C/V</b> → copiar/colar · <b>Ctrl+Z</b> → desfazer
-                </p>
-                <p>
-                  <b>Ctrl+A</b> → selecionar tudo · <b>Ctrl+N</b> → notas
-                </p>
-                <p>
-                  <b>Delete</b> → excluir · <b>F</b> → ajustar zoom
-                </p>
-              </div>
-            </div>
-          </aside>
+        {/* Modo foco: única saída visível, já que o cabeçalho sai da tela. */}
+        {focusMode && (
+          <button
+            type="button"
+            onClick={() => setFocusMode(false)}
+            data-testid="focus-exit"
+            className="absolute right-3 top-3 z-30 rounded-xl border border-white/15 bg-slate-900/85 px-3 py-1.5 text-xs text-slate-200 shadow-lg backdrop-blur transition hover:bg-slate-800"
+            title="Sair do modo foco (Esc)"
+          >
+            Sair do foco · Esc
+          </button>
         )}
 
         {/* ─── MAIN AREA ────────────────────────────── */}
-        <section className="flex-1 flex flex-col min-w-0">
-          {/* Toolbar */}
-          {/* z-20: o backdrop-blur do painel cria stacking context; sem um z-index
-              explícito o canvas (posicionado, depois no DOM) fica por cima e engole
-              os cliques do popup de busca que transborda o header. */}
-          <header
-            className={`relative z-20 flex h-14 items-center justify-between border-b px-3 md:px-5 gap-2 ${panel}`}
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <button
-                onClick={() => setSidebarOpen((s) => !s)}
-                className={`hidden lg:block rounded-xl border px-2 py-1.5 text-xs ${btn}`}
-                title="Recolher menu"
-                aria-label="Alternar barra lateral"
-              >
-                ☰
-              </button>
-              <button onClick={openCreateModal} className={`lg:hidden rounded-xl border px-3 py-1.5 text-xs ${btn}`}>
-                + Novo
-              </button>
-              <div className="hidden md:block min-w-0">
-                {editingMapTitle ? (
-                  <input
-                    autoFocus
-                    value={mapTitleDraft}
-                    onChange={(ev) => setMapTitleDraft(ev.target.value)}
-                    onBlur={() => {
-                      if (mapTitleDraft.trim()) {
-                        updMap((m) => ({ ...m, title: mapTitleDraft.trim() }));
-                      }
-                      setEditingMapTitle(false);
-                    }}
-                    onKeyDown={(ev) => {
-                      if (ev.key === "Enter") {
-                        if (mapTitleDraft.trim()) updMap((m) => ({ ...m, title: mapTitleDraft.trim() }));
-                        setEditingMapTitle(false);
-                      }
-                      if (ev.key === "Escape") setEditingMapTitle(false);
-                    }}
-                    className={`w-full rounded-lg border px-2 py-1 text-sm font-semibold outline-none ${inp}`}
-                  />
-                ) : (
-                  <h1
-                    className="text-sm font-semibold truncate cursor-pointer hover:opacity-70"
-                    onClick={() => {
-                      setMapTitleDraft(map.title);
-                      setEditingMapTitle(true);
-                    }}
-                    title="Clique para renomear"
-                  >
-                    {map.title} ✎
-                  </h1>
-                )}
-                <p className="text-xs text-slate-500">
-                  {map.template} · {map.nodes.length} nós
-                </p>
-                <p
-                  aria-live="polite"
-                  className={`text-xs mt-1 ${saveStatus === "error" ? "text-red-400" : saveStatus === "saving" ? "text-amber-400" : "text-emerald-500"}`}
-                >
-                  {saveStatus === "saving" ? "Salvando…" : saveStatus === "error" ? "Erro ao salvar" : "Salvo"}
-                </p>
-                {saveError && (
-                  <p role="alert" className="text-xs text-red-400 mt-1">
-                    {saveError}
-                  </p>
-                )}
-                {showStorageFull && (
-                  <p className="text-xs text-red-500 mt-1">
-                    Armazenamento local cheio! Algumas mudanças podem não ter sido salvas. Exporte um backup e remova
-                    mapas antigos.
-                  </p>
-                )}
-                {brokenLinks.length > 0 && (
-                  <p role="status" className="text-xs text-amber-400 mt-1">
-                    {brokenLinks.length === 1
-                      ? "1 link para outro mapa está quebrado (o mapa foi excluído ou não foi importado)."
-                      : `${brokenLinks.length} links para outros mapas estão quebrados.`}
-                  </p>
-                )}
-              </div>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <button
-                onClick={() => setShowLayoutModal(true)}
-                className={`hidden md:block rounded-lg bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 hover:bg-indigo-500/20 px-2.5 py-1.5 text-xs transition`}
-                title="Auto-organizar"
-              >
-                🪄 Organizar
-              </button>
-              <span className={`hidden sm:block w-px h-6 mx-1 ${isDark ? "bg-white/10" : "bg-black/10"}`} />
-              <button
-                onClick={focusOnSelected}
-                disabled={!selected}
-                className={`rounded-lg border px-2 py-1.5 text-xs disabled:opacity-30 ${btn}`}
-                title="Focar nó selecionado (selecione um nó primeiro)"
-                aria-label="Focar nó selecionado (selecione um nó primeiro)"
-              >
-                🔍
-              </button>
-              <div className="relative">
-                <button
-                  onClick={() => {
-                    setSearchOpen((s) => !s);
-                    setSearchQuery("");
-                    setSearchIdx(0);
-                  }}
-                  className={`rounded-lg border px-2 py-1.5 text-xs ${btn} ${searchOpen ? "border-indigo-400 bg-indigo-500/15 text-indigo-300" : ""}`}
-                  title="Buscar nós (Ctrl+F)"
-                >
-                  Search
-                </button>
-                {searchOpen && (
-                  <div
-                    role="dialog"
-                    aria-label="Busca de nós"
-                    className={`absolute right-0 top-full mt-1 z-50 rounded-2xl border shadow-2xl p-3 flex flex-col gap-2 ${isDark ? "border-white/10 bg-slate-900/95 backdrop-blur-xl" : "border-black/10 bg-white/95 backdrop-blur-xl"}`}
-                    style={{ width: 280 }}
-                    onMouseDown={(ev) => ev.stopPropagation()}
-                  >
-                    <div className="flex items-center gap-2">
-                      <input
-                        autoFocus
-                        value={searchQuery}
-                        onChange={(ev) => {
-                          setSearchQuery(ev.target.value);
-                          setSearchIdx(0);
-                        }}
-                        onKeyDown={(ev) => {
-                          if (ev.key === "Escape") {
-                            setSearchOpen(false);
-                            setSearchQuery("");
-                          }
-                          if (ev.key === "Enter" && searchResults.length > 0) {
-                            const next = (searchIdx + 1) % searchResults.length;
-                            setSearchIdx(next);
-                            setSel(new Set([searchResults[next].id]));
-                            setInspectorOpen(false);
-                            const r = canvasRef.current?.getBoundingClientRect();
-                            if (r)
-                              setVp({
-                                x: r.width / 2 - searchResults[next].x * 1.2,
-                                y: r.height / 2 - searchResults[next].y * 1.2,
-                                zoom: 1.2,
-                              });
-                          }
-                        }}
-                        placeholder="Buscar nos nós…"
-                        className={`flex-1 rounded-xl border px-3 py-1.5 text-sm outline-none ${inp}`}
-                      />
-                      <button
-                        onMouseDown={(ev) => {
-                          ev.preventDefault();
-                          ev.stopPropagation();
-                        }}
-                        onClick={() => {
-                          setSearchOpen(false);
-                          setSearchQuery("");
-                          setSearchIdx(0);
-                        }}
-                        className={`rounded-lg border px-2 py-1.5 text-xs ${btn}`}
-                      >
-                        ✕
-                      </button>
-                    </div>
-                    {searchQuery.trim() && (
-                      <div className="max-h-52 overflow-y-auto custom-scroll space-y-0.5">
-                        {searchResults.length === 0 ? (
-                          <p className="text-xs text-slate-500 px-2 py-1">Nenhum resultado</p>
-                        ) : (
-                          searchResults.map((n, i) => (
-                            <button
-                              key={n.id}
-                              onMouseDown={(ev) => {
-                                ev.preventDefault();
-                                ev.stopPropagation();
-                              }}
-                              onClick={() => {
-                                setSel(new Set([n.id]));
-                                setInspectorOpen(false);
-                                const r = canvasRef.current?.getBoundingClientRect();
-                                if (r) setVp({ x: r.width / 2 - n.x * 1.2, y: r.height / 2 - n.y * 1.2, zoom: 1.2 });
-                                setSearchOpen(false);
-                                setSearchQuery("");
-                                setSearchIdx(0);
-                              }}
-                              className={`w-full text-left rounded-xl px-3 py-2 text-sm transition ${
-                                i === searchIdx
-                                  ? "bg-indigo-500/20 text-indigo-300 border border-indigo-500/30"
-                                  : isDark
-                                    ? "hover:bg-white/5 text-slate-300"
-                                    : "hover:bg-slate-100 text-slate-700"
-                              }`}
-                            >
-                              <span className="font-medium truncate block">
-                                {n.icon && <span className="mr-1">{n.icon}</span>}
-                                {n.title}
-                              </span>
-                              {n.note && <span className="text-xs opacity-60 truncate block">{n.note}</span>}
-                            </button>
-                          ))
-                        )}
-                      </div>
-                    )}
-                    {searchResults.length > 1 && (
-                      <p className="text-[11px] text-slate-500 text-center">
-                        {searchIdx + 1} de {searchResults.length} — Enter para próximo
-                      </p>
-                    )}
-                  </div>
-                )}
-              </div>
-              <button
-                onClick={undo}
-                disabled={past.length === 0}
-                className={`rounded-lg border px-2 py-1.5 text-xs disabled:opacity-30 ${btn}`}
-                title="Desfazer"
-                aria-label="Desfazer"
-              >
-                ↶
-              </button>
-              <button
-                onClick={redo}
-                disabled={future.length === 0}
-                className={`rounded-lg border px-2 py-1.5 text-xs disabled:opacity-30 ${btn}`}
-                title="Refazer"
-                aria-label="Refazer"
-              >
-                ↷
-              </button>
-              <span className={`hidden sm:block w-px h-6 ${isDark ? "bg-white/10" : "bg-black/10"}`} />
-              <button
-                onClick={() => setVp((v) => ({ ...v, zoom: clamp(v.zoom * 0.85, 0.1, 5) }))}
-                className={`rounded-lg border px-2 py-1.5 text-xs ${btn}`}
-                aria-label="Diminuir zoom"
-              >
-                −
-              </button>
-              <span data-testid="zoom-level" className="text-xs w-12 text-center tabular-nums">
-                {Math.round(vp.zoom * 100)}%
-              </span>
-              <button
-                onClick={() => setVp((v) => ({ ...v, zoom: clamp(v.zoom * 1.15, 0.1, 5) }))}
-                className={`rounded-lg border px-2 py-1.5 text-xs ${btn}`}
-                aria-label="Aumentar zoom"
-              >
-                +
-              </button>
-              <button
-                onClick={fitView}
-                className={`rounded-lg border px-2 py-1.5 text-xs ${btn}`}
-                title="Ajustar (F)"
-                aria-label="Ajustar (F)"
-              >
-                ⊞
-              </button>
-              <span className={`hidden sm:block w-px h-6 ${isDark ? "bg-white/10" : "bg-black/10"}`} />
-              <button
-                onClick={() => setShowImport(true)}
-                className={`hidden sm:block rounded-lg border px-2.5 py-1.5 text-xs ${btn}`}
-                aria-label="Importar"
-              >
-                Importar
-              </button>
-              <button
-                onClick={() => setShowExport(true)}
-                className={`hidden sm:block rounded-lg border px-2.5 py-1.5 text-xs ${btn}`}
-                aria-label="Exportar"
-              >
-                Exportar
-              </button>
-              <button
-                onClick={() => setShowBgPanel(true)}
-                className={`hidden sm:block rounded-lg border px-2.5 py-1.5 text-xs ${btn}`}
-                aria-label="Painel de fundo"
-              >
-                🎨 Fundo
-              </button>
-              <button
-                onClick={() => setSidebarOpen((s) => !s)}
-                className={`hidden lg:block rounded-lg border px-2.5 py-1.5 text-xs ${btn}`}
-                title="Ocultar/mostrar painel"
-                aria-label="Alternar barra lateral"
-              >
-                {sidebarOpen ? "◀ Ocultar" : "▶ Painel"}
-              </button>
-              <button
-                onClick={toggleTheme}
-                className="rounded-lg bg-gradient-to-r from-indigo-500 to-violet-500 px-3 py-1.5 text-xs font-medium text-white shadow shadow-indigo-500/20"
-                aria-label="Alternar tema claro/escuro"
-              >
-                {isDark ? "☀️" : "🌙"}
-              </button>
-            </div>
-          </header>
-
-          {/* ─── CANVAS ─────────────────────────────── */}
-          <div
-            ref={setCanvasNode}
-            data-testid="canvas"
-            className="flex-1 relative overflow-hidden"
-            style={{ cursor }}
-            onMouseDown={onCanvasDown}
-            onDoubleClick={onCanvasDblClick}
-            onContextMenu={onCanvasCtx}
-          >
-            <div
-              className={`absolute inset-0 pointer-events-none ${minimal || !isDark ? "canvas-grid-light" : "canvas-grid-dark"}`}
+        <section className="flex-1 flex flex-col min-w-0 min-h-0">
+          {/* Toolbar (componente AppHeader) */}
+          {!focusMode && (
+            <AppHeader
+              isDark={isDark}
+              view={view}
+              mapTitle={map.title}
+              template={map.template}
+              nodeCount={map.nodes.length}
+              saveStatus={saveStatus}
+              saveError={saveError}
+              storageFull={showStorageFull}
+              brokenLinks={brokenLinks.length}
+              editingTitle={editingMapTitle}
+              titleDraft={mapTitleDraft}
+              sidebarOpen={sidebarOpen}
+              searchOpen={searchOpen}
+              searchQuery={searchQuery}
+              searchResults={searchResults}
+              searchIndex={searchIdx}
+              canUndo={past.length > 0}
+              canRedo={future.length > 0}
+              zoom={vp.zoom}
+              hasSelection={!!selected}
+              canPresent={map.nodes.length > 0}
+              onToggleSidebar={() => setSidebarOpen((s) => !s)}
+              onNewMap={openCreateModal}
+              onStartTitleEdit={() => {
+                setMapTitleDraft(map.title);
+                setEditingMapTitle(true);
+              }}
+              onTitleDraftChange={setMapTitleDraft}
+              onTitleCommit={commitMapTitle}
+              onTitleCancel={() => setEditingMapTitle(false)}
+              onToggleView={() => changeView(view === "map" ? "outline" : "map")}
+              onOpenLibrary={() => setLibraryOpen(true)}
+              onFocusMode={() => setFocusMode(true)}
+              onPresent={openPresentation}
+              onOrganize={() => setShowLayoutModal(true)}
+              onFocusSelected={focusOnSelected}
+              onToggleSearch={toggleNodeSearch}
+              onSearchQueryChange={changeNodeSearch}
+              onSearchNext={stepNodeSearch}
+              onSearchPick={pickNodeSearch}
+              onCloseSearch={closeNodeSearch}
+              onUndo={undo}
+              onRedo={redo}
+              onZoomIn={() => setVp((v) => ({ ...v, zoom: clamp(v.zoom * 1.15, 0.1, 5) }))}
+              onZoomOut={() => setVp((v) => ({ ...v, zoom: clamp(v.zoom * 0.85, 0.1, 5) }))}
+              onFit={fitView}
+              onImport={() => setShowImport(true)}
+              onExport={() => setShowExport(true)}
+              onBackground={() => setShowBgPanel(true)}
+              onShortcuts={() => setShortcutsOpen(true)}
+              onTheme={toggleTheme}
             />
-            {map.nodes.length === 0 && (
-              <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                <p className="text-slate-500 text-sm">Clique duplo para criar o primeiro nó</p>
-              </div>
-            )}
+          )}
 
-            {/* Lasso selection rect */}
-            {lassoRect &&
-              (() => {
-                const r = canvasRef.current?.getBoundingClientRect();
-                if (!r) return null;
-                const x = Math.min(lassoRect.sx, lassoRect.ex) - r.left;
-                const y = Math.min(lassoRect.sy, lassoRect.ey) - r.top;
-                const w = Math.abs(lassoRect.ex - lassoRect.sx);
-                const h = Math.abs(lassoRect.ey - lassoRect.sy);
-                return (
-                  <div
-                    className="absolute pointer-events-none z-30"
-                    style={{
-                      left: x,
-                      top: y,
-                      width: w,
-                      height: h,
-                      border: "1.5px dashed rgba(129,140,248,0.8)",
-                      background: "rgba(99,102,241,0.08)",
-                      borderRadius: 6,
-                    }}
-                  />
-                );
-              })()}
-
+          {/* ─── CANVAS / ESTRUTURA ─────────────────── */}
+          {view === "outline" ? (
+            <OutlineView
+              map={map}
+              isDark={isDark}
+              activeId={selected?.id ?? null}
+              onActive={(nodeId) => {
+                setSel(new Set([nodeId]));
+                setInspectorOpen(false);
+              }}
+              onRename={(nodeId, title) => updateNodeFn(nodeId, { title })}
+              onAddSibling={addOutlineSibling}
+              onIndent={(nodeId) => outlineStructure((current) => indentOutlineNode(current, nodeId))}
+              onOutdent={(nodeId) => outlineStructure((current) => outdentOutlineNode(current, nodeId))}
+              onMove={(nodeId, delta) => outlineStructure((current) => moveOutlineNode(current, nodeId, delta))}
+              onExit={() => changeView("map")}
+            />
+          ) : (
             <div
-              style={{
-                transform: `translate(${vp.x}px, ${vp.y}px) scale(${vp.zoom})`,
-                transformOrigin: "0 0",
-                opacity: 1,
-                transition: "opacity 0.22s ease-in",
+              ref={setCanvasNode}
+              data-testid="canvas"
+              className="flex-1 relative overflow-hidden"
+              style={{ cursor }}
+              onMouseDown={onCanvasDown}
+              onDoubleClick={onCanvasDblClick}
+              onContextMenu={onCanvasCtx}
+              onDragOver={(event) => {
+                // Sem `preventDefault` o navegador abre o arquivo solto e a sessão
+                // sai do app. No desktop quem entrega o arquivo é o evento nativo
+                // do Tauri; aqui se evita a navegação e se explica a limitação.
+                if (event.dataTransfer?.types?.includes("Files")) event.preventDefault();
+              }}
+              onDrop={(event) => {
+                const files = event.dataTransfer?.files;
+                if (!files?.length) return;
+                event.preventDefault();
+                handleAttachFiles(files);
               }}
             >
-              {/* Edges SVG */}
-              <svg
-                data-testid="edges"
-                style={{ position: "absolute", left: 0, top: 0, width: 1, height: 1, overflow: "visible" }}
-              >
-                {/* Decoração do modelo (espinha da espinha de peixe, eixo da linha do tempo) */}
-                {presetDecoration(activePreset, map.nodes).map((line, i) => (
-                  <line
-                    key={`decoration-${i}`}
-                    x1={line.x1}
-                    y1={line.y1}
-                    x2={line.x2}
-                    y2={line.y2}
-                    stroke={edgeClr}
-                    strokeWidth={2}
-                    strokeLinecap="round"
-                  />
-                ))}
-                {map.edges.map((edge) => {
-                  const s = nodeMap.get(edge.source);
-                  const t = nodeMap.get(edge.target);
-                  if (!s || !t) return null;
-                  const hidden = collapsed.has(edge.source) || !isVisible(s.id) || !isVisible(t.id);
-                  if (hidden) return null;
-                  // Minimalista: curva curta + reta sublinhando o texto abaixo do nó.
-                  const minimalShape = minimal ? minimalEdgeFor(map, edge) : null;
-                  const d = minimalShape
-                    ? minimalEdgePath(minimalShape)
-                    : edge.routing
-                      ? edgePath(s.x, s.y, t.x, t.y, edge.routing)
-                      : activePreset
-                        ? presetEdgePath(activePreset, s.x, s.y, t.x, t.y, decorationAxisY)
-                        : edgePath(s.x, s.y, t.x, t.y);
-                  const hitD = minimalShape ? minimalEdgeHorizontal(minimalShape) : d;
-                  const tipHidden = minimalShape && collapsed.has(t.id) ? minimalHiddenCount(t.id, map.edges) : 0;
-                  const tipInteractive = minimalShape !== null && hasKids.has(t.id);
-                  const hi = hoveredEdge === edge.id;
-                  const dash = edge.style === "dashed" ? "8 5" : edge.style === "dotted" ? "3 4" : undefined;
+              <div
+                className={`absolute inset-0 pointer-events-none ${minimal || !isDark ? "canvas-grid-light" : "canvas-grid-dark"}`}
+              />
+              {map.nodes.length === 0 && (
+                <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                  <p className="text-slate-500 text-sm">Clique duplo para criar o primeiro nó</p>
+                </div>
+              )}
+
+              {/* Lasso selection rect */}
+              {lassoRect &&
+                (() => {
+                  const r = canvasRef.current?.getBoundingClientRect();
+                  if (!r) return null;
+                  const x = Math.min(lassoRect.sx, lassoRect.ex) - r.left;
+                  const y = Math.min(lassoRect.sy, lassoRect.ey) - r.top;
+                  const w = Math.abs(lassoRect.ex - lassoRect.sx);
+                  const h = Math.abs(lassoRect.ey - lassoRect.sy);
                   return (
-                    <g key={edge.id}>
-                      <path
-                        d={d}
-                        fill="none"
-                        stroke={hi ? edgeHi : edgeClr}
-                        strokeWidth={hi ? 3 : 2}
-                        strokeLinecap="round"
-                        strokeDasharray={dash}
-                      />
-                      <path
-                        d={hitD}
-                        fill="none"
-                        stroke="transparent"
-                        strokeWidth={14}
-                        style={{ pointerEvents: "auto", cursor: "pointer" }}
-                        onMouseEnter={() => setHoveredEdge(edge.id)}
-                        onMouseLeave={() => setHoveredEdge(null)}
-                        onContextMenu={(ev) => onEdgeCtx(ev, edge.id)}
-                      />
-                      {minimalShape && (
-                        <g>
-                          {tipInteractive && (
+                    <div
+                      className="absolute pointer-events-none z-30"
+                      style={{
+                        left: x,
+                        top: y,
+                        width: w,
+                        height: h,
+                        border: "1.5px dashed rgba(129,140,248,0.8)",
+                        background: "rgba(99,102,241,0.08)",
+                        borderRadius: 6,
+                      }}
+                    />
+                  );
+                })()}
+
+              <div
+                style={{
+                  transform: `translate(${vp.x}px, ${vp.y}px) scale(${vp.zoom})`,
+                  transformOrigin: "0 0",
+                  opacity: 1,
+                  transition: "opacity 0.22s ease-in",
+                }}
+              >
+                {/* Edges SVG */}
+                <svg
+                  data-testid="edges"
+                  style={{ position: "absolute", left: 0, top: 0, width: 1, height: 1, overflow: "visible" }}
+                >
+                  {/* Decoração do modelo (espinha da espinha de peixe, eixo da linha do tempo) */}
+                  {presetDecoration(activePreset, map.nodes).map((line, i) => (
+                    <line
+                      key={`decoration-${i}`}
+                      x1={line.x1}
+                      y1={line.y1}
+                      x2={line.x2}
+                      y2={line.y2}
+                      stroke={edgeClr}
+                      strokeWidth={2}
+                      strokeLinecap="round"
+                    />
+                  ))}
+                  {map.edges.map((edge) => {
+                    const s = nodeMap.get(edge.source);
+                    const t = nodeMap.get(edge.target);
+                    if (!s || !t) return null;
+                    const hidden = collapsed.has(edge.source) || !isVisible(s.id) || !isVisible(t.id);
+                    if (hidden) return null;
+                    // Minimalista: curva curta + reta sublinhando o texto abaixo do nó.
+                    const minimalShape = minimal ? minimalEdgeFor(map, edge) : null;
+                    // A conexão sai da borda dos nós (regra do eixo dominante), não do
+                    // centro: antes a linha atravessava o cartão e a exportação divergia.
+                    const anchors = edgeAnchors(s, t);
+                    const d = minimalShape
+                      ? minimalEdgePath(minimalShape)
+                      : edge.routing
+                        ? edgePath(anchors.sx, anchors.sy, anchors.tx, anchors.ty, edge.routing)
+                        : activePreset
+                          ? presetEdgePath(
+                              activePreset,
+                              anchors.sx,
+                              anchors.sy,
+                              anchors.tx,
+                              anchors.ty,
+                              decorationAxisY,
+                            )
+                          : edgePath(anchors.sx, anchors.sy, anchors.tx, anchors.ty);
+                    const hitD = minimalShape ? minimalEdgeHorizontal(minimalShape) : d;
+                    const tipHidden = minimalShape && collapsed.has(t.id) ? minimalHiddenCount(t.id, map.edges) : 0;
+                    const tipInteractive = minimalShape !== null && hasKids.has(t.id);
+                    const hi = hoveredEdge === edge.id;
+                    const dash = edge.style === "dashed" ? "8 5" : edge.style === "dotted" ? "3 4" : undefined;
+                    return (
+                      <g key={edge.id}>
+                        <path
+                          d={d}
+                          fill="none"
+                          stroke={minimal ? (hi ? edgeHi : edgeClr) : branchStroke(s, isDark, hi)}
+                          strokeWidth={hi ? 3 : 2}
+                          strokeLinecap="round"
+                          strokeDasharray={dash}
+                        />
+                        <path
+                          d={hitD}
+                          fill="none"
+                          stroke="transparent"
+                          strokeWidth={14}
+                          style={{ pointerEvents: "auto", cursor: "pointer" }}
+                          onMouseEnter={() => setHoveredEdge(edge.id)}
+                          onMouseLeave={() => setHoveredEdge(null)}
+                          onContextMenu={(ev) => onEdgeCtx(ev, edge.id)}
+                        />
+                        {minimalShape && (
+                          <g>
+                            {tipInteractive && (
+                              <circle
+                                cx={minimalShape.outer.x}
+                                cy={minimalShape.outer.y}
+                                r={16}
+                                fill="transparent"
+                                role="button"
+                                aria-label={`Expandir ou recolher ramo de ${t.title}`}
+                                style={{ pointerEvents: "auto", cursor: "pointer" }}
+                                onMouseDown={(ev) => ev.stopPropagation()}
+                                onClick={(ev) => {
+                                  ev.stopPropagation();
+                                  toggleCollapse(t.id);
+                                }}
+                                onContextMenu={(ev) => {
+                                  ev.preventDefault();
+                                  ev.stopPropagation();
+                                }}
+                              />
+                            )}
                             <circle
+                              data-testid={minimalTipId(t.id)}
                               cx={minimalShape.outer.x}
                               cy={minimalShape.outer.y}
-                              r={16}
-                              fill="transparent"
-                              role="button"
-                              aria-label={`Expandir ou recolher ramo de ${t.title}`}
-                              style={{ pointerEvents: "auto", cursor: "pointer" }}
-                              onMouseDown={(ev) => ev.stopPropagation()}
-                              onClick={(ev) => {
-                                ev.stopPropagation();
-                                toggleCollapse(t.id);
-                              }}
-                              onContextMenu={(ev) => {
-                                ev.preventDefault();
-                                ev.stopPropagation();
-                              }}
-                            />
-                          )}
-                          <circle
-                            data-testid={minimalTipId(t.id)}
-                            cx={minimalShape.outer.x}
-                            cy={minimalShape.outer.y}
-                            r={8}
-                            fill={MINIMAL_THEME.background}
-                            stroke={hi ? edgeHi : edgeClr}
-                            strokeWidth={2}
-                            style={{ pointerEvents: "none" }}
-                          />
-                          {tipHidden > 0 && (
-                            <text
-                              x={minimalShape.outer.x}
-                              y={minimalShape.outer.y + 3.2}
-                              textAnchor="middle"
-                              fontSize={9}
-                              fontWeight={600}
-                              fill={MINIMAL_THEME.accent}
+                              r={8}
+                              fill={MINIMAL_THEME.background}
+                              stroke={hi ? edgeHi : edgeClr}
+                              strokeWidth={2}
                               style={{ pointerEvents: "none" }}
-                            >
-                              {tipHidden}
-                            </text>
-                          )}
-                        </g>
-                      )}
-                    </g>
+                            />
+                            {tipHidden > 0 && (
+                              <text
+                                x={minimalShape.outer.x}
+                                y={minimalShape.outer.y + 3.2}
+                                textAnchor="middle"
+                                fontSize={9}
+                                fontWeight={600}
+                                fill={MINIMAL_THEME.accent}
+                                style={{ pointerEvents: "none" }}
+                              >
+                                {tipHidden}
+                              </text>
+                            )}
+                          </g>
+                        )}
+                      </g>
+                    );
+                  })}
+                  {connectLine &&
+                    (() => {
+                      const src = nodeMap.get(connectLine.sourceId);
+                      if (!src) return null;
+                      const r = canvasRef.current?.getBoundingClientRect();
+                      if (!r) return null;
+                      const ex = (connectLine.mx - r.left - vp.x) / vp.zoom;
+                      const ey = (connectLine.my - r.top - vp.y) / vp.zoom;
+                      return (
+                        <line
+                          x1={src.x}
+                          y1={src.y}
+                          x2={ex}
+                          y2={ey}
+                          stroke={isDark ? "rgba(129,140,248,0.7)" : "rgba(79,70,229,0.6)"}
+                          strokeWidth={2.5}
+                          strokeDasharray="8 5"
+                          strokeLinecap="round"
+                        />
+                      );
+                    })()}
+                </svg>
+
+                {/* Nodes */}
+                {map.nodes.map((n) => {
+                  if (!isVisible(n.id)) return null;
+                  return (
+                    <NodeView
+                      key={n.id}
+                      node={n}
+                      isSelected={sel.has(n.id)}
+                      isEditing={editId === n.id && editField === "title"}
+                      isRoot={minimal && n.id === map.nodes[0]?.id}
+                      minimal={minimal}
+                      isDark={isDark}
+                      hasChildren={hasKids.has(n.id)}
+                      isCollapsed={collapsed.has(n.id)}
+                      cursor={cursor}
+                      actions={nodeActions}
+                    />
                   );
                 })}
-                {connectLine &&
-                  (() => {
-                    const src = nodeMap.get(connectLine.sourceId);
-                    if (!src) return null;
-                    const r = canvasRef.current?.getBoundingClientRect();
-                    if (!r) return null;
-                    const ex = (connectLine.mx - r.left - vp.x) / vp.zoom;
-                    const ey = (connectLine.my - r.top - vp.y) / vp.zoom;
-                    return (
-                      <line
-                        x1={src.x}
-                        y1={src.y}
-                        x2={ex}
-                        y2={ey}
-                        stroke={isDark ? "rgba(129,140,248,0.7)" : "rgba(79,70,229,0.6)"}
-                        strokeWidth={2.5}
-                        strokeDasharray="8 5"
-                        strokeLinecap="round"
-                      />
-                    );
-                  })()}
-              </svg>
-
-              {/* Nodes */}
-              {map.nodes.map((n) => {
-                if (!isVisible(n.id)) return null;
-                const isSel = sel.has(n.id);
-                const isEdit = editId === n.id;
-                const nHasKids = hasKids.has(n.id);
-                const isCollapsed = collapsed.has(n.id);
-                const isRootNode = minimal && n.id === map.nodes[0]?.id;
-                return (
-                  <div
-                    key={n.id}
-                    className={
-                      minimal
-                        ? minimalNodeClass(isRootNode, isSel)
-                        : `group absolute flex items-center gap-3 border p-3 shadow-xl transition-shadow select-none
-                      ${shapeClass(n.shape)}
-                      ${n.shape === "circle" ? "w-36 h-36 flex-col justify-center text-center !gap-1.5 !p-3" : "min-w-[10rem] max-w-[16rem]"}
-                      ${
-                        isSel
-                          ? `border-indigo-400 shadow-indigo-500/25 ring-2 ring-indigo-400/25 z-10 ${isDark ? "bg-slate-900/90" : "bg-white/95"}`
-                          : isDark
-                            ? "border-white/12 bg-slate-900/80 shadow-black/20 hover:border-white/25 hover:shadow-lg"
-                            : "border-slate-200 bg-white/90 shadow-slate-200/60 hover:border-slate-300 hover:shadow-lg"
-                      }`
-                    }
-                    style={{
-                      left: n.x,
-                      top: n.y,
-                      transform: `translate(-50%, -50%) scale(${n.scale ?? 1})`,
-                      cursor: cursor === "grabbing" ? "grabbing" : "grab",
-                      ...(minimal ? { color: minimalNodeColor(isRootNode) } : {}),
-                      ...(minimal && !isRootNode ? { width: MINIMAL_NODE_WIDTH } : {}),
-                      ...(!minimal && n.borderColor ? { borderColor: n.borderColor } : {}),
-                    }}
-                    tabIndex={0}
-                    role="button"
-                    aria-label={`No: ${n.title}`}
-                    onMouseDown={(ev) => onNodeDown(ev, n.id)}
-                    onClick={(ev) => {
-                      if (!dragRef.current) onNodeClick(ev, n.id);
-                    }}
-                    onDoubleClick={(ev) => onNodeDblClick(ev, n.id)}
-                    onContextMenu={(ev) => onNodeCtx(ev, n.id)}
-                    onKeyDown={(ev) => {
-                      if (ev.key === "Enter" || ev.key === " ") {
-                        ev.preventDefault();
-                        setSel(new Set([n.id]));
-                        setInspectorOpen(true);
-                      } else if (ev.key === "Delete" || ev.key === "Backspace") {
-                        ev.preventDefault();
-                        const s = new Set<string>([n.id]);
-                        const w = wsRef.current;
-                        const m = w.maps.find((mp) => mp.id === w.active);
-                        if (!m) return;
-                        recordHistory(m);
-                        setWs((w2) => ({
-                          ...w2,
-                          maps: w2.maps.map((mp) =>
-                            mp.id === w2.active
-                              ? {
-                                  ...mp,
-                                  nodes: mp.nodes.filter((x) => !s.has(x.id)),
-                                  edges: mp.edges.filter((ed) => !s.has(ed.source) && !s.has(ed.target)),
-                                }
-                              : mp,
-                          ),
-                        }));
-                        setSel(new Set());
-                        setEditId(null);
-                      }
-                    }}
-                  >
-                    {minimal ? (
-                      <MinimalNodeBody
-                        node={n}
-                        isRoot={isRootNode}
-                        editing={isEdit && editField === "title"}
-                        onChangeTitle={(value) => updateNodeFn(n.id, { title: value })}
-                        onEndEdit={() => setEditId(null)}
-                      />
-                    ) : (
-                      <>
-                        <div
-                          className={`${n.shape === "circle" ? "h-8 w-8" : "h-10 w-10"} shrink-0 rounded-xl ${iconBg(n.tone, isDark)} shadow-md flex items-center justify-center text-lg emoji`}
-                        >
-                          {n.icon || ""}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          {isEdit && editField === "title" ? (
-                            <input
-                              autoFocus
-                              value={n.title}
-                              onChange={(ev) => updateNodeFn(n.id, { title: ev.target.value })}
-                              onBlur={() => setEditId(null)}
-                              onKeyDown={(ev) => {
-                                if (ev.key === "Enter" || ev.key === "Escape") setEditId(null);
-                              }}
-                              onClick={(ev) => ev.stopPropagation()}
-                              className={`w-full rounded-lg border px-2 py-1 text-sm font-semibold outline-none ${inp}`}
-                            />
-                          ) : (
-                            <div className="text-sm font-semibold truncate">{n.title}</div>
-                          )}
-                          {n.note && !isEdit && (
-                            <div className={`text-xs mt-0.5 truncate ${isDark ? "text-slate-400" : "text-slate-500"}`}>
-                              {n.note}
-                            </div>
-                          )}
-                          {n.checklist && n.checklist.length > 0 && !isEdit && (
-                            <div className="mt-1 space-y-0.5">
-                              {n.checklist.slice(0, 2).map((c, i) => (
-                                <div key={i} className="flex items-center gap-1 text-[10px]">
-                                  <span className={c.done ? "text-emerald-400" : "text-slate-500"}>
-                                    {c.done ? "☑" : "☐"}
-                                  </span>
-                                  <span className={`truncate ${c.done ? "line-through opacity-50" : ""}`}>
-                                    {c.text}
-                                  </span>
-                                </div>
-                              ))}
-                              {n.checklist.length > 2 && (
-                                <span className="text-[10px] text-slate-500">+{n.checklist.length - 2} itens</span>
-                              )}
-                            </div>
-                          )}
-                          {n.attachments && n.attachments.length > 0 && !isEdit && (
-                            <button
-                              onClick={(ev) => {
-                                ev.stopPropagation();
-                                setNodeAttachModal(n.id);
-                              }}
-                              className={`mt-1 flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded border transition ${isDark ? "border-white/10 bg-white/5 hover:bg-white/10" : "border-black/5 bg-slate-50 hover:bg-slate-100"}`}
-                              title={`${n.attachments.length} anexo(s). Clique para ver/abrir.`}
-                            >
-                              <span className="emoji">{ATTACH_ICONS[n.attachments[0].type]}</span>
-                              {n.attachments.length > 1 && (
-                                <span className="opacity-70">+{n.attachments.length - 1}</span>
-                              )}
-                            </button>
-                          )}
-                        </div>
-
-                        {/* Collapse toggle (inline) */}
-                        {nHasKids && (
-                          <button
-                            onClick={(ev) => {
-                              ev.stopPropagation();
-                              toggleCollapse(n.id);
-                            }}
-                            className={`shrink-0 flex items-center justify-center w-5 h-5 rounded-full text-[12px] font-bold z-20 transition-colors
-                          ${isDark ? "bg-white/10 hover:bg-white/20 text-white" : "bg-black/5 hover:bg-black/10 text-slate-700"}`}
-                            aria-label="Colapsar ou expandir ramo"
-                          >
-                            {isCollapsed ? "+" : "−"}
-                          </button>
-                        )}
-                      </>
-                    )}
-
-                    {/* Connection handles */}
-                    {(["top", "right", "bottom", "left"] as const).map((pos) => (
-                      <div
-                        key={pos}
-                        className={`absolute w-3.5 h-3.5 rounded-full border-2 opacity-0 group-hover:opacity-100 hover:!opacity-100 hover:scale-125 transition-all cursor-crosshair z-20
-                          ${isDark ? "border-indigo-400 bg-slate-800" : "border-indigo-500 bg-white"}
-                          ${pos === "top" ? "-top-[7px] left-1/2 -translate-x-1/2" : ""}
-                          ${pos === "bottom" ? "-bottom-[7px] left-1/2 -translate-x-1/2" : ""}
-                          ${pos === "left" ? "-left-[7px] top-1/2 -translate-y-1/2" : ""}
-                          ${pos === "right" ? "-right-[7px] top-1/2 -translate-y-1/2" : ""}
-                        `}
-                        onMouseDown={(ev) => onHandleDown(ev, n.id)}
-                      />
-                    ))}
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Mini map */}
-            {mmBounds && map.nodes.length > 0 && (
-              <div
-                className={`absolute bottom-4 left-4 rounded-2xl border hidden md:block overflow-hidden transition-all ${panel} ${minimapOpen ? "p-3" : "p-1.5"}`}
-              >
-                {minimapOpen ? (
-                  <>
-                    <div className="flex items-center justify-between text-xs text-slate-500 mb-2 gap-6">
-                      <span>Mapa</span>
-                      <div className="flex items-center gap-3">
-                        <span>{map.nodes.filter((n) => isVisible(n.id)).length} visíveis</span>
-                        <button
-                          onClick={() => setMinimapOpen(false)}
-                          className="hover:text-slate-300"
-                          aria-label="Fechar mini mapa"
-                        >
-                          ✕
-                        </button>
-                      </div>
-                    </div>
-                    <div
-                      className={`relative w-36 h-24 rounded-xl overflow-hidden ${isDark ? "bg-white/5" : "bg-slate-100"}`}
-                    >
-                      {map.nodes
-                        .filter((n) => isVisible(n.id))
-                        .map((n) => {
-                          const rx = mmBounds.maxX - mmBounds.minX || 1;
-                          const ry = mmBounds.maxY - mmBounds.minY || 1;
-                          return (
-                            <span
-                              key={n.id}
-                              className={`absolute w-3 h-2 rounded-sm bg-gradient-to-r ${TONES[n.tone % TONES.length]} ${sel.has(n.id) ? "ring-1 ring-white" : ""}`}
-                              style={{
-                                left: `${((n.x - mmBounds.minX) / rx) * 100}%`,
-                                top: `${((n.y - mmBounds.minY) / ry) * 100}%`,
-                                transform: "translate(-50%,-50%)",
-                              }}
-                            />
-                          );
-                        })}
-                    </div>
-                  </>
-                ) : (
-                  <button
-                    onClick={() => setMinimapOpen(true)}
-                    className="px-2 py-1 text-xs text-slate-500 hover:text-slate-300 flex items-center gap-2"
-                    aria-label="Abrir mini mapa"
-                  >
-                    <span>🗺️</span> Mapa
-                  </button>
-                )}
               </div>
-            )}
-          </div>
-        </section>
 
-        {/* ─── INSPECTOR ────────────────────────────── */}
-        {selected && inspectorOpen && (
-          <aside
-            className={`hidden xl:flex w-80 shrink-0 flex-col border-l p-5 gap-4 overflow-y-auto custom-scroll ${panel}`}
-          >
-            <p className="text-xs uppercase tracking-[.2em] text-slate-500">Inspetor</p>
-
-            <div>
-              <label className="text-xs text-slate-500 block mb-1">Título</label>
-              <input
-                value={selected.title ?? ""}
-                onFocus={pushUndo}
-                onChange={(ev) => updateNodeFn(selected.id, { title: ev.target.value })}
-                className={`w-full rounded-xl border px-3 py-2 text-sm outline-none ${inp}`}
-              />
-            </div>
-            <div>
-              <label className="text-xs text-slate-500 block mb-1">Nota curta</label>
-              <input
-                value={selected.note ?? ""}
-                onFocus={pushUndo}
-                onChange={(ev) => updateNodeFn(selected.id, { note: ev.target.value })}
-                className={`w-full rounded-xl border px-3 py-2 text-sm outline-none ${inp}`}
-              />
-            </div>
-            <div>
-              <label className="text-xs text-slate-500 block mb-1">Ícone (emoji)</label>
-              <input
-                value={selected.icon || ""}
-                onFocus={pushUndo}
-                onChange={(ev) => updateNodeFn(selected.id, { icon: ev.target.value.slice(0, 2) })}
-                placeholder="💡"
-                className={`w-full rounded-xl border px-3 py-2 text-sm outline-none ${inp}`}
-              />
-              <EmojiPicker
-                value={selected.icon || ""}
-                onPick={(icon) => updateNodeFn(selected.id, { icon })}
-                isDark={isDark}
-              />
-            </div>
-
-            <div>
-              <button
-                onClick={() => {
-                  setNotesEditMode(!selected.markdown);
-                  setShowNotesModal(true);
-                }}
-                className={`w-full rounded-xl border px-3 py-2.5 text-sm font-medium transition flex items-center justify-center gap-2 ${btn}`}
-              >
-                <span>📝</span> {selected.markdown ? "Ver Notas" : "Adicionar Nota"}
-              </button>
-              {selected.markdown && (
+              {/* Guias de alinhamento (durante o arrasto) */}
+              {guides.x !== null && (
                 <div
-                  className={`mt-2 p-2 rounded-lg border max-h-24 overflow-y-auto custom-scroll ${isDark ? "border-white/5 bg-white/[.03]" : "border-black/5 bg-slate-50"}`}
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-y-0 z-30 w-px bg-indigo-400/70"
+                  style={{ left: vp.x + guides.x * vp.zoom }}
+                />
+              )}
+              {guides.y !== null && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 z-30 h-px bg-indigo-400/70"
+                  style={{ top: vp.y + guides.y * vp.zoom }}
+                />
+              )}
+
+              {/* Toolbar flutuante: só existe quando há um nó selecionado e fora de edição. */}
+              {selected && editId !== selected.id && (
+                <NodeToolbar
+                  x={vp.x + selected.x * vp.zoom}
+                  y={vp.y + selected.y * vp.zoom - (70 * vp.zoom + 10)}
+                  isDark={isDark}
+                  onAddChild={() => addChildNode(selected.id, { startEditing: true })}
+                  onAddSibling={() => addSiblingNode(selected.id, { startEditing: true })}
+                  onNotes={() => {
+                    setNotesEditMode(!selected.markdown);
+                    setShowNotesModal(true);
+                  }}
+                  onStyle={() => setInspectorOpen(true)}
+                  onDuplicate={duplicateSel}
+                  onDelete={() => deleteNodes(sel)}
+                />
+              )}
+
+              {/* Mini map */}
+              {mmBounds && map.nodes.length > 0 && !focusMode && (
+                <div
+                  className={`absolute bottom-4 left-4 rounded-2xl border hidden md:block overflow-hidden transition-all ${panel} ${minimapOpen ? "p-3" : "p-1.5"}`}
                 >
-                  {renderMarkdown(selected.markdown, openNoteLink)}
+                  {minimapOpen ? (
+                    <>
+                      <div className="flex items-center justify-between text-xs text-slate-500 mb-2 gap-6">
+                        <span>Mapa</span>
+                        <div className="flex items-center gap-3">
+                          <span>{map.nodes.filter((n) => isVisible(n.id)).length} visíveis</span>
+                          <button
+                            onClick={() => setMinimapOpen(false)}
+                            className="hover:text-slate-300"
+                            aria-label="Fechar mini mapa"
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      </div>
+                      <div
+                        className={`relative w-36 h-24 rounded-xl overflow-hidden ${isDark ? "bg-white/5" : "bg-slate-100"}`}
+                      >
+                        {map.nodes
+                          .filter((n) => isVisible(n.id))
+                          .map((n) => {
+                            const rx = mmBounds.maxX - mmBounds.minX || 1;
+                            const ry = mmBounds.maxY - mmBounds.minY || 1;
+                            return (
+                              <span
+                                key={n.id}
+                                className={`absolute w-3 h-2 rounded-sm bg-gradient-to-r ${TONES[n.tone % TONES.length]} ${sel.has(n.id) ? "ring-1 ring-white" : ""}`}
+                                style={{
+                                  left: `${((n.x - mmBounds.minX) / rx) * 100}%`,
+                                  top: `${((n.y - mmBounds.minY) / ry) * 100}%`,
+                                  transform: "translate(-50%,-50%)",
+                                }}
+                              />
+                            );
+                          })}
+                      </div>
+                    </>
+                  ) : (
+                    <button
+                      onClick={() => setMinimapOpen(true)}
+                      className="px-2 py-1 text-xs text-slate-500 hover:text-slate-300 flex items-center gap-2"
+                      aria-label="Abrir mini mapa"
+                    >
+                      <span>🗺️</span> Mapa
+                    </button>
+                  )}
                 </div>
               )}
             </div>
+          )}
+        </section>
 
-            <div>
-              <label className="text-xs text-slate-500 block mb-1">Checklist</label>
-              <div className="space-y-1">
-                {(selected.checklist || []).map((c, i) => (
-                  <div key={i} className="flex items-center gap-2">
-                    <button
-                      onClick={() => {
-                        pushUndo();
-                        const list = [...(selected.checklist || [])];
-                        list[i] = { ...list[i], done: !list[i].done };
-                        updateNodeFn(selected.id, { checklist: list });
-                      }}
-                      className="text-sm"
-                    >
-                      {c.done ? "☑" : "☐"}
-                    </button>
-                    <input
-                      value={c.text}
-                      onChange={(ev) => {
-                        pushUndo();
-                        const list = [...(selected.checklist || [])];
-                        list[i] = { ...list[i], text: ev.target.value };
-                        updateNodeFn(selected.id, { checklist: list });
-                      }}
-                      className={`flex-1 rounded-lg border px-2 py-1 text-xs outline-none ${inp}`}
-                    />
-                    <button
-                      onClick={() => {
-                        pushUndo();
-                        const list = (selected.checklist || []).filter((_, idx) => idx !== i);
-                        updateNodeFn(selected.id, { checklist: list });
-                      }}
-                      className="text-xs text-rose-400"
-                    >
-                      ✕
-                    </button>
-                  </div>
-                ))}
-                <button
-                  onClick={() => {
-                    pushUndo();
-                    updateNodeFn(selected.id, {
-                      checklist: [...(selected.checklist || []), { text: "Novo item", done: false }],
-                    });
-                  }}
-                  className={`text-xs w-full rounded-lg border px-2 py-1 ${btn}`}
-                >
-                  + Adicionar item
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <label className="text-xs text-slate-500">📎 Links e Anexos</label>
-                <button
-                  onClick={() => addAttachment(selected.id, "url")}
-                  className={`rounded-lg border px-2 py-1 text-[10px] ${btn}`}
-                >
-                  + Inserir
-                </button>
-              </div>
-              <div className="space-y-1.5">
-                {ATTACH_TYPES.map((cat) => {
-                  const items = (selected.attachments || []).filter((a) => a.type === cat.type);
-                  if (items.length === 0) return null;
-                  return (
-                    <div key={cat.type}>
-                      <p className="text-[10px] uppercase tracking-[.15em] text-slate-500 mb-1">
-                        {cat.icon} {cat.label} ({items.length})
-                      </p>
-                      <div className="space-y-1">
-                        {items.map((a) => (
-                          <div
-                            key={a.id}
-                            className={`flex items-center justify-between rounded-lg border px-2 py-1.5 text-xs ${isDark ? "border-white/8 bg-white/[.03]" : "border-black/5 bg-slate-50"}`}
-                          >
-                            <span className="truncate flex-1 font-mono" title={a.path}>
-                              {a.name}
-                            </span>
-                            <div className="flex gap-1 ml-2">
-                              <button
-                                onClick={() => openAttach(a)}
-                                className="text-indigo-400 hover:text-indigo-300"
-                                title="Abrir"
-                              >
-                                ▶
-                              </button>
-                              <button
-                                onClick={() => removeAttachment(selected.id, a.id)}
-                                className="text-rose-400 hover:text-rose-300"
-                                title="Remover"
-                              >
-                                ✕
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  );
-                })}
-                {(selected.attachments || []).length === 0 && (
-                  <p className="text-xs text-slate-500 italic">Sem anexos. Use Ctrl+L ou botão direito no nó.</p>
-                )}
-              </div>
-            </div>
-
-            <div>
-              <label className="text-xs text-slate-500 block mb-2">Cor da borda</label>
-              <div className="flex items-center gap-2">
-                <input
-                  type="color"
-                  value={selected.borderColor || "#6366f1"}
-                  onChange={(ev) => {
-                    pushUndo();
-                    updateNodeFn(selected.id, { borderColor: ev.target.value });
-                  }}
-                  className="h-8 w-12 cursor-pointer rounded-lg border-0 bg-transparent p-0"
-                />
-                <div className="flex gap-1 flex-wrap flex-1">
-                  {[
-                    "#6366f1",
-                    "#22d3ee",
-                    "#34d399",
-                    "#f472b6",
-                    "#fb923c",
-                    "#f87171",
-                    "#a78bfa",
-                    "#facc15",
-                    "#94a3b8",
-                  ].map((c) => (
-                    <button
-                      key={c}
-                      onClick={() => {
-                        pushUndo();
-                        updateNodeFn(selected.id, { borderColor: c });
-                      }}
-                      className={`w-6 h-6 rounded-lg transition-transform hover:scale-110 ${selected.borderColor === c ? "ring-2 ring-white ring-offset-1 ring-offset-slate-900 scale-110" : ""}`}
-                      style={{ backgroundColor: c }}
-                    />
-                  ))}
-                  <button
-                    onClick={() => {
-                      pushUndo();
-                      updateNodeFn(selected.id, { borderColor: undefined });
-                    }}
-                    className={`w-6 h-6 rounded-lg border text-[9px] flex items-center justify-center transition ${isDark ? "border-white/20 text-slate-400 hover:bg-white/10" : "border-black/20 text-slate-500 hover:bg-slate-100"} ${!selected.borderColor ? "ring-2 ring-white/40" : ""}`}
-                    title="Padrão"
-                  >
-                    ↺
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <div>
-              <div className="grid grid-cols-3 gap-1.5">
-                {SHAPES.map((s) => (
-                  <button
-                    key={s.id}
-                    onClick={() => {
-                      pushUndo();
-                      updateNodeFn(selected.id, { shape: s.id });
-                    }}
-                    className={`rounded-lg border px-2 py-1.5 text-xs transition ${selected.shape === s.id ? "border-indigo-400 bg-indigo-500/15 text-indigo-200" : btn}`}
-                  >
-                    {s.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <div className="flex items-center justify-between mb-3">
-                <label className="text-xs text-slate-500">Tamanho do nó</label>
-                <div className="flex items-center gap-1">
-                  <button
-                    onClick={() => {
-                      pushUndo();
-                      updateNodeFn(selected.id, { scale: Math.max(0.4, +((selected.scale ?? 1) - 0.1).toFixed(1)) });
-                    }}
-                    className={`rounded-lg border w-6 h-6 text-xs flex items-center justify-center ${btn}`}
-                  >
-                    −
-                  </button>
-                  <span className="text-xs w-9 text-center tabular-nums">
-                    {Math.round((selected.scale ?? 1) * 100)}%
-                  </span>
-                  <button
-                    onClick={() => {
-                      pushUndo();
-                      updateNodeFn(selected.id, { scale: Math.min(2.5, +((selected.scale ?? 1) + 0.1).toFixed(1)) });
-                    }}
-                    className={`rounded-lg border w-6 h-6 text-xs flex items-center justify-center ${btn}`}
-                  >
-                    +
-                  </button>
-                  <button
-                    onClick={() => {
-                      pushUndo();
-                      updateNodeFn(selected.id, { scale: 1 });
-                    }}
-                    title="Resetar tamanho"
-                    className={`rounded-lg border px-1.5 h-6 text-[10px] ${btn}`}
-                  >
-                    ↺
-                  </button>
-                </div>
-              </div>
-
-              <label className="text-xs text-slate-500 block mb-2">Cor do ícone</label>
-              <div className="grid grid-cols-6 gap-1">
-                {TONE_HEX.map((hex, i) => {
-                  const isTransparent = hex === "transparent";
-                  const isSelected = selected.tone === i;
-                  return (
-                    <button
-                      key={i}
-                      title={isTransparent ? "Transparente" : hex}
-                      onClick={() => {
-                        pushUndo();
-                        updateNodeFn(selected.id, { tone: i });
-                      }}
-                      className={`relative w-full aspect-square rounded-xl transition-transform ${isSelected ? "ring-2 ring-indigo-400 ring-offset-2 scale-105" : "hover:scale-105"} ${isDark ? "ring-offset-slate-900" : "ring-offset-white"}`}
-                      style={isTransparent ? {} : { backgroundColor: hex }}
-                    >
-                      {isTransparent && (
-                        <span
-                          className={`absolute inset-0 rounded-xl overflow-hidden flex items-center justify-center border-2 ${isDark ? "border-white/20 bg-white/5" : "border-black/15 bg-black/4"}`}
-                        >
-                          <svg width="100%" height="100%" className="absolute inset-0 opacity-30">
-                            <line
-                              x1="0"
-                              y1="100%"
-                              x2="100%"
-                              y2="0"
-                              stroke={isDark ? "#fff" : "#000"}
-                              strokeWidth="1.5"
-                            />
-                          </svg>
-                          <span className="text-base relative z-10">🚫</span>
-                        </span>
-                      )}
-                      {isSelected && !isTransparent && (
-                        <span className="absolute inset-0 flex items-center justify-center text-white text-xs font-bold drop-shadow">
-                          ✓
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-              <p className={`text-[11px] mt-1.5 ${isDark ? "text-slate-600" : "text-slate-400"}`}>
-                Transparente destaca o emoji sem fundo colorido
-              </p>
-            </div>
-
-            <div className="mt-auto space-y-2 pt-4">
-              <button
-                onClick={() => addChildNode(selected.id)}
-                className="w-full rounded-xl bg-indigo-500 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-600 transition"
-              >
-                + Adicionar nó filho
-              </button>
-              <button onClick={duplicateSel} className={`w-full rounded-xl border px-3 py-2 text-sm ${btn}`}>
-                Duplicar nó
-              </button>
-              <button
-                onClick={() => deleteNodes(sel)}
-                className="w-full rounded-xl border border-rose-500/30 px-3 py-2 text-sm text-rose-400 hover:bg-rose-500/10 transition"
-              >
-                Excluir nó
-              </button>
-            </div>
-          </aside>
+        {/* ─── INSPECTOR ───────────────────────────── */}
+        {selected && inspectorOpen && !focusMode && (
+          <Inspector
+            node={selected}
+            isDark={isDark}
+            notePreview={selected.markdown ? renderMarkdown(selected.markdown, openNoteLink) : null}
+            onUndo={pushUndo}
+            onPatch={(patch) => updateNodeFn(selected.id, patch)}
+            onOpenNotes={() => {
+              setNotesEditMode(!selected.markdown);
+              setShowNotesModal(true);
+            }}
+            onAddAttachment={(type) => addAttachment(selected.id, type)}
+            onOpenAttachment={(attachment) => void openAttach(attachment)}
+            onRemoveAttachment={(attachmentId) => removeAttachment(selected.id, attachmentId)}
+            onAddChild={() => addChildNode(selected.id)}
+            onDuplicate={duplicateSel}
+            onDelete={() => deleteNodes(sel)}
+          />
         )}
       </div>
 
@@ -2928,486 +2940,299 @@ export default function App() {
         </>
       )}
 
+      {/* ─── BIBLIOTECA ─────────────────────────────── */}
+      <Library
+        open={libraryOpen}
+        isDark={isDark}
+        workspace={ws}
+        activeMapId={map.id}
+        onClose={() => setLibraryOpen(false)}
+        onOpenMap={openMapFromLibrary}
+        onOpenNode={openNodeFromLibrary}
+        onToggleFavorite={toggleFavoriteMap}
+        onSetFolder={setMapFolder}
+        onCreateFolder={createFolder}
+        onRenameFolder={renameFolder}
+        onDeleteFolder={(folderId) => void deleteFolder(folderId)}
+      />
+
       {/* ─── CREATE MAP MODAL ───────────────────────── */}
-      {showModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4"
-          onClick={() => setShowModal(false)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            onClick={(ev) => ev.stopPropagation()}
-            className={`w-full max-w-lg rounded-3xl border p-6 shadow-2xl ${isDark ? "border-white/10 bg-[#0e111d]" : "border-black/10 bg-white"}`}
-          >
-            <h3 className="text-xl font-semibold">Criar novo mapa</h3>
-            <p className={`text-sm mt-1 ${isDark ? "text-slate-400" : "text-slate-500"}`}>
-              Escolha um nome e um modelo
-            </p>
-            <label className="block mt-5 text-xs text-slate-500">Nome do mapa</label>
-            <input
-              autoFocus
-              value={draftTitle}
-              onChange={(ev) => setDraftTitle(ev.target.value)}
-              onKeyDown={(ev) => {
-                if (ev.key === "Enter") confirmCreate();
-              }}
-              placeholder="Ex: Planejamento Q1"
-              className={`mt-1.5 w-full rounded-xl border px-4 py-2.5 text-sm outline-none ${inp}`}
-            />
-            <label className="block mt-4 text-xs text-slate-500">Modelo</label>
-            <div className="grid grid-cols-4 gap-1.5 mt-2">
-              {TEMPLATES.map((t) => (
-                <button
-                  key={t}
-                  onClick={() => setDraftTpl(t)}
-                  className={`rounded-xl border px-2 py-2 text-xs transition ${draftTpl === t ? "border-indigo-400 bg-indigo-500/15 text-indigo-200" : btn}`}
-                >
-                  {t}
-                </button>
-              ))}
-            </div>
-            <div className="flex justify-end gap-2 mt-6">
-              <button onClick={() => setShowModal(false)} className={`rounded-xl border px-4 py-2 text-sm ${btn}`}>
-                Cancelar
-              </button>
-              <button
-                onClick={confirmCreate}
-                className="rounded-xl bg-gradient-to-r from-indigo-500 to-violet-500 px-5 py-2 text-sm font-semibold text-white shadow"
-              >
-                Criar mapa
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ─── EXPORT MODAL ───────────────────────────── */}
-      {showExport && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4"
-          onClick={() => setShowExport(false)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            onClick={(ev) => ev.stopPropagation()}
-            className={`w-full max-w-md rounded-3xl border p-6 shadow-2xl ${isDark ? "border-white/10 bg-[#0e111d]" : "border-black/10 bg-white"}`}
-          >
-            <h3 className="text-xl font-semibold">Exportar mapa</h3>
-            <p className={`text-sm mt-1 ${isDark ? "text-slate-400" : "text-slate-500"}`}>Escolha o formato de saída</p>
-            <div className="grid grid-cols-2 gap-2 mt-5">
-              <button
-                onClick={() => {
-                  exportJSON(map);
-                  setShowExport(false);
-                }}
-                className={`rounded-xl border px-4 py-3 text-sm ${btn}`}
-              >
-                📄 Mapa (JSON)
-              </button>
-              <button
-                onClick={() => {
-                  exportWorkspaceBackup(ws.maps);
-                  setShowExport(false);
-                }}
-                className={`rounded-xl border border-indigo-500/30 bg-indigo-500/10 text-indigo-300 px-4 py-3 text-sm hover:bg-indigo-500/20`}
-              >
-                💾 Backup Total (Todos os Mapas)
-              </button>
-              <button
-                onClick={() => {
-                  exportMarkdown(map);
-                  setShowExport(false);
-                }}
-                className={`rounded-xl border px-4 py-3 text-sm ${btn}`}
-              >
-                📝 Markdown
-              </button>
-              <button
-                onClick={() => {
-                  exportSVG(map, isDark);
-                  setShowExport(false);
-                }}
-                className={`rounded-xl border px-4 py-3 text-sm ${btn}`}
-              >
-                🎨 SVG
-              </button>
-              <button
-                onClick={() => {
-                  exportPNG(map, isDark);
-                  setShowExport(false);
-                }}
-                className={`rounded-xl border px-4 py-3 text-sm ${btn}`}
-              >
-                🖼 PNG
-              </button>
-              <button
-                onClick={() => {
-                  exportHTML(map, isDark);
-                  setShowExport(false);
-                }}
-                className={`rounded-xl border px-4 py-3 text-sm ${btn}`}
-              >
-                🌐 HTML
-              </button>
-              <button
-                onClick={() => {
-                  printMap(map, isDark);
-                  setShowExport(false);
-                }}
-                className={`rounded-xl border px-4 py-3 text-sm ${btn}`}
-              >
-                🖨 Imprimir
-              </button>
-            </div>
-            <div className="flex justify-end mt-5">
-              <button onClick={() => setShowExport(false)} className={`rounded-xl border px-4 py-2 text-sm ${btn}`}>
-                Fechar
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ─── IMPORT MODAL ───────────────────────────── */}
-      {showImport && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4"
-          onClick={() => setShowImport(false)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            onClick={(ev) => ev.stopPropagation()}
-            className={`w-full max-w-md rounded-3xl border p-6 shadow-2xl ${isDark ? "border-white/10 bg-[#0e111d]" : "border-black/10 bg-white"}`}
-          >
-            <h3 className="text-xl font-semibold">Importar mapa</h3>
-            <p className={`text-sm mt-1 ${isDark ? "text-slate-400" : "text-slate-500"}`}>
-              Selecione um arquivo compatível
-            </p>
-            <div className="mt-5 space-y-2">
-              <label
-                className={`flex flex-col items-center justify-center w-full h-28 rounded-2xl border-2 border-dashed cursor-pointer transition ${isDark ? "border-white/10 hover:border-white/20 bg-white/[.02]" : "border-black/10 hover:border-black/20 bg-slate-50"}`}
-              >
-                <span className="text-2xl mb-1">📁</span>
-                <span className="text-sm">Clique para selecionar arquivo</span>
-                <span className="text-xs text-slate-500 mt-1">Backup Total, JSON, Markdown, FreeMind, XMind, OPML</span>
-                <input
-                  type="file"
-                  className="hidden"
-                  accept=".json,.md,.markdown,.mm,.xmind,.opml"
-                  onChange={(ev) => {
-                    const f = ev.target.files?.[0];
-                    if (f) handleImport(f);
-                  }}
-                />
-              </label>
-            </div>
-            <div className="flex justify-end mt-5">
-              <button onClick={() => setShowImport(false)} className={`rounded-xl border px-4 py-2 text-sm ${btn}`}>
-                Fechar
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ─── Modal de Inserção de Anexo ─────────────── */}
-      {attachModal &&
-        (() => {
-          const att = ATTACH_TYPES.find((a) => a.type === attachModal.type)!;
-          const isMapType = attachModal.type === "map";
-          const otherMaps = ws.maps.filter((m) => m.id !== map.id);
-          return (
-            <div
-              className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4"
-              onClick={() => setAttachModal(null)}
+      <Modal
+        open={showModal}
+        onClose={() => setShowModal(false)}
+        title="Criar novo mapa"
+        description="Escolha um nome e um modelo"
+        isDark={isDark}
+        size="xl"
+        footer={
+          <>
+            <button onClick={() => setShowModal(false)} className={`rounded-xl border px-4 py-2 text-sm ${btn}`}>
+              Cancelar
+            </button>
+            <button
+              onClick={confirmCreate}
+              className="rounded-xl bg-gradient-to-r from-indigo-500 to-violet-500 px-5 py-2 text-sm font-semibold text-white shadow"
             >
-              <div
-                role="dialog"
-                aria-modal="true"
-                onClick={(ev) => ev.stopPropagation()}
-                className={`w-full max-w-lg rounded-3xl border p-6 shadow-2xl ${isDark ? "border-white/10 bg-[#0e111d]" : "border-black/10 bg-white"}`}
-              >
-                <h3 className="text-xl font-semibold">📎 Inserir {att.label}</h3>
-                <p className={`text-sm mt-1 ${isDark ? "text-slate-400" : "text-slate-500"}`}>
-                  {isMapType
-                    ? "Selecione um mapa do workspace para vincular"
-                    : att.type === "url"
-                      ? "Cole o endereço web ou caminho local (file:// ou C:\\)"
-                      : "Cole o caminho local ou URL do arquivo"}
-                </p>
-
-                {isMapType ? (
-                  <div className="mt-5 space-y-1.5 max-h-52 overflow-y-auto custom-scroll">
-                    {otherMaps.length === 0 ? (
-                      <p className="text-sm text-slate-500 italic">Nenhum outro mapa disponível.</p>
-                    ) : (
-                      otherMaps.map((m) => (
-                        <button
-                          key={m.id}
-                          onClick={() => {
-                            confirmAttach(`map://${m.id}`, m.title);
-                          }}
-                          className={`w-full text-left rounded-xl border px-4 py-2.5 text-sm transition ${
-                            isDark
-                              ? "border-white/10 bg-white/5 hover:bg-indigo-500/15 hover:border-indigo-400/50"
-                              : "border-black/10 bg-slate-50 hover:bg-indigo-50 hover:border-indigo-300"
-                          }`}
-                        >
-                          <span className="font-medium">{m.title}</span>
-                          <span className={`block text-xs mt-0.5 ${isDark ? "text-slate-500" : "text-slate-400"}`}>
-                            {m.template} · {m.nodes.length} nós
-                          </span>
-                        </button>
-                      ))
-                    )}
-                  </div>
-                ) : (
-                  <>
-                    <label className="block mt-5 text-xs text-slate-500">Caminho / URL</label>
-                    <input
-                      autoFocus
-                      value={attachPath}
-                      onChange={(ev) => setAttachPath(ev.target.value)}
-                      onKeyDown={(ev) => {
-                        if (ev.key === "Enter" && attachPath.trim()) confirmAttach(attachPath.trim(), attachName);
-                        if (ev.key === "Escape") setAttachModal(null);
-                      }}
-                      placeholder={
-                        att.type === "url" ? "https://exemplo.com ou C:\\arquivo.txt" : "C:\\arquivos\\foto.png"
-                      }
-                      className={`mt-1.5 w-full rounded-xl border px-4 py-2.5 text-sm outline-none ${inp}`}
-                    />
-                    <label className="block mt-3 text-xs text-slate-500">Nome (opcional)</label>
-                    <input
-                      value={attachName}
-                      onChange={(ev) => setAttachName(ev.target.value)}
-                      placeholder="Meu arquivo"
-                      className={`mt-1.5 w-full rounded-xl border px-4 py-2.5 text-sm outline-none ${inp}`}
-                    />
-                  </>
-                )}
-
-                <div className="mt-5">
-                  <label className="text-xs text-slate-500 block mb-2">Tipo</label>
-                  <div className="flex gap-2 flex-wrap">
-                    {ATTACH_TYPES.map((t) => (
-                      <button
-                        key={t.type}
-                        onClick={() => setAttachModal({ nodeId: attachModal.nodeId, type: t.type })}
-                        className={`flex flex-col items-center rounded-xl border p-3 w-16 transition ${
-                          attachModal.type === t.type
-                            ? "border-indigo-400 bg-indigo-500/15 text-indigo-200"
-                            : isDark
-                              ? "border-white/10 bg-white/5 hover:bg-white/10"
-                              : "border-black/10 bg-white hover:bg-slate-50"
-                        }`}
-                      >
-                        <span className="emoji text-2xl">{t.icon}</span>
-                        <span className="text-[10px] mt-1">{t.label}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="flex justify-end gap-2 mt-6">
-                  <button onClick={() => setAttachModal(null)} className={`rounded-xl border px-4 py-2 text-sm ${btn}`}>
-                    Cancelar
+              Criar mapa
+            </button>
+          </>
+        }
+      >
+        <label className="block text-xs text-slate-500">Nome do mapa</label>
+        <input
+          autoFocus
+          value={draftTitle}
+          onChange={(ev) => setDraftTitle(ev.target.value)}
+          onKeyDown={(ev) => {
+            if (ev.key === "Enter") confirmCreate();
+          }}
+          placeholder="Ex: Planejamento Q1"
+          className={`mt-1.5 w-full rounded-xl border px-4 py-2.5 text-sm outline-none ${inp}`}
+        />
+        <label className="mt-4 block text-xs text-slate-500">Modelo</label>
+        <div className="mt-2 max-h-[56vh] overflow-y-auto pr-1 custom-scroll">
+          {TEMPLATE_GROUPS.map((group, groupIndex) => (
+            <div key={group.title} className={groupIndex === 0 ? "" : "mt-4"}>
+              <div className="mb-1.5 flex items-baseline justify-between gap-2 px-0.5">
+                <span className="text-[11px] font-semibold tracking-wide text-slate-400 uppercase">{group.title}</span>
+                <span className="text-[10px] text-slate-500">{group.hint}</span>
+              </div>
+              <div className="grid auto-rows-min grid-cols-2 gap-2 sm:grid-cols-3">
+                {groupIndex === 0 && (
+                  <button
+                    onClick={() => {
+                      setDraftBlank(true);
+                      setDraftTpl("Livre");
+                    }}
+                    aria-pressed={draftBlank}
+                    className={`overflow-hidden rounded-xl border p-2 text-left transition ${
+                      draftBlank
+                        ? "border-indigo-400 bg-indigo-500/15"
+                        : isDark
+                          ? "border-white/10 hover:border-white/25"
+                          : "border-black/10 hover:border-black/20"
+                    }`}
+                  >
+                    <TemplatePreview template="Livre" blank isDark={isDark} />
+                    <span className="mt-1.5 block px-0.5 text-xs font-semibold">Mapa em branco</span>
                   </button>
-                  {!isMapType && (
+                )}
+                {group.templates.map((t) => {
+                  const active = !draftBlank && draftTpl === t;
+                  return (
                     <button
-                      onClick={() => confirmAttach(attachPath.trim(), attachName)}
-                      disabled={!attachPath.trim()}
-                      className="rounded-xl bg-gradient-to-r from-indigo-500 to-violet-500 px-5 py-2 text-sm font-semibold text-white shadow disabled:opacity-40"
+                      key={t}
+                      onClick={() => {
+                        setDraftBlank(false);
+                        setDraftTpl(t);
+                      }}
+                      aria-pressed={active}
+                      className={`overflow-hidden rounded-xl border p-2 text-left transition ${
+                        active
+                          ? "border-indigo-400 bg-indigo-500/15"
+                          : isDark
+                            ? "border-white/10 hover:border-white/25"
+                            : "border-black/10 hover:border-black/20"
+                      }`}
                     >
-                      Inserir
+                      <TemplatePreview template={t} isDark={isDark} />
+                      <span className="mt-1.5 block px-0.5 text-xs font-semibold">{TEMPLATE_LABELS[t]}</span>
                     </button>
-                  )}
-                </div>
+                  );
+                })}
               </div>
             </div>
-          );
-        })()}
+          ))}
+        </div>
+      </Modal>
+
+      {/* ─── EXPORT MODAL ───────────────────────────── */}
+      <Modal
+        open={showExport}
+        onClose={() => setShowExport(false)}
+        title="Exportar mapa"
+        description="Escolha o formato de saída"
+        isDark={isDark}
+        size="md"
+        footer={
+          <button onClick={() => setShowExport(false)} className={`rounded-xl border px-4 py-2 text-sm ${btn}`}>
+            Fechar
+          </button>
+        }
+      >
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            onClick={() => runExport("Mapa (JSON)", () => exportJSON(map))}
+            className={`rounded-xl border px-4 py-3 text-sm ${btn}`}
+          >
+            📄 Mapa (JSON)
+          </button>
+          <button
+            onClick={() => runExport("Backup total", () => exportWorkspaceBackup(ws.maps))}
+            className={`rounded-xl border border-indigo-500/30 bg-indigo-500/10 text-indigo-300 px-4 py-3 text-sm hover:bg-indigo-500/20`}
+          >
+            💾 Backup Total (Todos os Mapas)
+          </button>
+          <button
+            onClick={() => runExport("Markdown", () => exportMarkdown(map))}
+            className={`rounded-xl border px-4 py-3 text-sm ${btn}`}
+          >
+            📝 Markdown
+          </button>
+          <button
+            onClick={() => runExport("SVG", () => exportSVG(map, isDark))}
+            className={`rounded-xl border px-4 py-3 text-sm ${btn}`}
+          >
+            🎨 SVG
+          </button>
+          <button
+            onClick={() => runExport("PNG", () => exportPNG(map, isDark))}
+            className={`rounded-xl border px-4 py-3 text-sm ${btn}`}
+          >
+            🖼 PNG
+          </button>
+          <button
+            onClick={() => runExport("HTML", () => exportHTML(map, isDark))}
+            className={`rounded-xl border px-4 py-3 text-sm ${btn}`}
+          >
+            🌐 HTML
+          </button>
+          <button
+            onClick={() => {
+              setShowExport(false);
+              if (map.nodes.length === 0) {
+                toastInfo("Este mapa não tem tópicos para imprimir.");
+                return;
+              }
+              printMap();
+            }}
+            className={`rounded-xl border px-4 py-3 text-sm ${btn}`}
+            title="Abre a impressão do sistema; escolha Salvar como PDF"
+          >
+            🖨 PDF (Imprimir)
+          </button>
+        </div>
+        <p className={`mt-3 text-[11px] ${isDark ? "text-slate-500" : "text-slate-400"}`}>
+          No PDF, o mapa é reduzido para caber em uma página A4 deitada. Escolha "Salvar como PDF" e desmarque
+          "Cabeçalhos e rodapés" para não sair a data e o endereço na folha.
+        </p>
+      </Modal>
+
+      {/* ─── IMPORT MODAL ───────────────────────────── */}
+      <Modal
+        open={showImport}
+        onClose={() => setShowImport(false)}
+        title="Importar mapa"
+        description="Selecione um arquivo compatível"
+        isDark={isDark}
+        size="md"
+        footer={
+          <button onClick={() => setShowImport(false)} className={`rounded-xl border px-4 py-2 text-sm ${btn}`}>
+            Fechar
+          </button>
+        }
+      >
+        <label
+          className={`flex h-28 w-full cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed transition ${isDark ? "border-white/10 bg-white/[.02] hover:border-white/20" : "border-black/10 bg-slate-50 hover:border-black/20"}`}
+        >
+          <span className="emoji mb-1 text-2xl">📁</span>
+          <span className="text-sm">Clique para selecionar arquivo</span>
+          <span className="mt-1 text-xs text-slate-500">Backup Total, JSON, Markdown, FreeMind, XMind, OPML</span>
+          <input
+            type="file"
+            className="hidden"
+            accept=".json,.md,.markdown,.mm,.xmind,.opml"
+            onChange={(ev) => {
+              const f = ev.target.files?.[0];
+              if (f) void handleImport(f);
+            }}
+          />
+        </label>
+      </Modal>
+
+      {/* ─── Modal de Inserção de Anexo ─────────────── */}
+      {attachModal && (
+        <AttachmentInsertDialog
+          isDark={isDark}
+          type={attachModal.type}
+          maps={ws.maps}
+          activeMapId={map.id}
+          path={attachPath}
+          name={attachName}
+          canPickFile={desktopApp}
+          outsideScope={attachOutsideScope}
+          onTypeChange={(type) => setAttachModal((current) => (current ? { ...current, type } : current))}
+          onPathChange={(value) => {
+            setAttachPath(value);
+            setAttachOutsideScope(false);
+          }}
+          onNameChange={(value) => {
+            attachNameTouchedRef.current = true;
+            setAttachName(value);
+          }}
+          onPickFile={() => void pickAttachFile()}
+          onDropFiles={handleAttachFiles}
+          onConfirm={confirmAttach}
+          onCancel={() => setAttachModal(null)}
+        />
+      )}
 
       {/* ─── Modal de Visualização de Anexos do Nó ─── */}
       {nodeAttachModal &&
         (() => {
           const node = nodeMap.get(nodeAttachModal);
-          if (!node || !node.attachments?.length) return null;
+          if (!node) return null;
           return (
-            <div
-              className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4"
-              onClick={() => setNodeAttachModal(null)}
-            >
-              <div
-                role="dialog"
-                aria-modal="true"
-                onClick={(ev) => ev.stopPropagation()}
-                className={`w-full max-w-md rounded-3xl border p-6 shadow-2xl ${isDark ? "border-white/10 bg-[#0e111d]" : "border-black/10 bg-white"}`}
-              >
-                <h3 className="text-xl font-semibold">📎 Anexos de "{node.title}"</h3>
-                <div className="mt-4 space-y-2 max-h-96 overflow-y-auto custom-scroll">
-                  {ATTACH_TYPES.map((cat) => {
-                    const items = node.attachments!.filter((a) => a.type === cat.type);
-                    if (items.length === 0) return null;
-                    return (
-                      <div key={cat.type}>
-                        <p className="text-[10px] uppercase tracking-[.15em] text-slate-500 mb-1">
-                          {cat.icon} {cat.label}
-                        </p>
-                        <div className="space-y-1">
-                          {items.map((a) => (
-                            <div
-                              key={a.id}
-                              className={`flex items-center justify-between rounded-lg border px-3 py-2 text-sm ${isDark ? "border-white/8 bg-white/[.03]" : "border-black/5 bg-slate-50"}`}
-                            >
-                              <div className="min-w-0 flex-1">
-                                <p className="font-medium truncate">{a.name}</p>
-                                <p
-                                  className={`text-[10px] truncate font-mono ${isDark ? "text-slate-400" : "text-slate-500"}`}
-                                >
-                                  {a.path}
-                                </p>
-                              </div>
-                              <div className="flex gap-1 ml-2">
-                                <button
-                                  onClick={() => openAttach(a)}
-                                  className="rounded-lg px-2 py-1 text-xs bg-indigo-500/20 text-indigo-300 hover:bg-indigo-500/30"
-                                >
-                                  ▶ Abrir
-                                </button>
-                                <button
-                                  onClick={() => {
-                                    removeAttachment(node.id, a.id);
-                                    setNodeAttachModal(null);
-                                  }}
-                                  className="rounded-lg px-2 py-1 text-xs text-rose-400 hover:bg-rose-500/10"
-                                >
-                                  ✕
-                                </button>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-                <div className="flex justify-end mt-5">
-                  <button
-                    onClick={() => setNodeAttachModal(null)}
-                    className={`rounded-xl border px-4 py-2 text-sm ${btn}`}
-                  >
-                    Fechar
-                  </button>
-                </div>
-              </div>
-            </div>
+            <NodeAttachmentsDialog
+              isDark={isDark}
+              node={node}
+              onClose={() => setNodeAttachModal(null)}
+              onOpen={(attachment) => void openAttach(attachment)}
+              onRemove={(attachmentId) => removeAttachment(node.id, attachmentId)}
+            />
           );
         })()}
 
       {/* ─── NOTES MODAL ────────────────────────────── */}
       {showNotesModal && selected && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-md p-4"
-          onClick={() => {
+        <Modal
+          open
+          onClose={() => {
             setShowNotesModal(false);
             setNotesEditMode(false);
           }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            onClick={(ev) => ev.stopPropagation()}
-            className={`w-full max-w-lg rounded-3xl border shadow-2xl flex flex-col ${isDark ? "border-white/10 bg-[#0c0f1a]" : "border-black/8 bg-white"}`}
-            style={{ maxHeight: "80vh" }}
-          >
-            {/* Header */}
+          title="Nota"
+          description={selected.title}
+          isDark={isDark}
+          size="lg"
+          headerIcon={
             <div
-              className={`flex items-center gap-3 px-5 py-4 border-b ${isDark ? "border-white/8" : "border-black/8"}`}
+              className={`h-9 w-9 shrink-0 rounded-xl ${iconBg(selected.tone, isDark)} flex items-center justify-center text-base shadow`}
             >
-              <div
-                className={`h-9 w-9 shrink-0 rounded-xl ${iconBg(selected.tone, isDark)} flex items-center justify-center text-base shadow`}
-              >
-                {selected.icon || "📝"}
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className={`text-xs font-medium truncate ${isDark ? "text-slate-400" : "text-slate-500"}`}>Nota</p>
-                <h3 className="text-sm font-semibold truncate">{selected.title}</h3>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                {notesEditMode ? (
-                  <button
-                    onClick={() => setNotesEditMode(false)}
-                    className="rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white px-3 py-1.5 text-xs font-medium transition shadow shadow-indigo-500/30"
-                  >
-                    ✓ Concluir
-                  </button>
-                ) : (
-                  <button
-                    onClick={() => setNotesEditMode(true)}
-                    className={`rounded-xl border px-3 py-1.5 text-xs font-medium transition ${btn}`}
-                  >
-                    ✎ Editar
-                  </button>
-                )}
-                <button
-                  onClick={() => {
-                    setShowNotesModal(false);
-                    setNotesEditMode(false);
-                  }}
-                  className={`rounded-xl border w-8 h-8 flex items-center justify-center text-sm transition ${btn}`}
-                  title="Fechar"
-                >
-                  ×
-                </button>
-              </div>
+              {selected.icon || "📝"}
             </div>
-
-            {/* Body */}
-            <div className="flex-1 min-h-0 overflow-y-auto custom-scroll">
-              {notesEditMode ? (
-                <textarea
-                  autoFocus
-                  value={selected.markdown || ""}
-                  onChange={(ev) => updateNodeFn(selected.id, { markdown: ev.target.value })}
-                  placeholder="Escreva sua nota aqui..."
-                  className={`w-full h-full min-h-[280px] px-5 py-4 text-sm leading-relaxed resize-none outline-none bg-transparent ${isDark ? "text-slate-200 placeholder:text-slate-600" : "text-slate-800 placeholder:text-slate-400"}`}
-                />
-              ) : selected.markdown ? (
-                <div className="px-5 py-4">
-                  {selected.markdown.split("\n").map((line, i) =>
-                    line.trim() === "" ? (
-                      <div key={i} className="h-3" />
-                    ) : (
-                      <p key={i} className={`text-sm leading-relaxed ${isDark ? "text-slate-200" : "text-slate-800"}`}>
-                        {line}
-                      </p>
-                    ),
-                  )}
-                </div>
-              ) : (
-                <div className="flex flex-col items-center justify-center py-16 gap-3">
-                  <span className="text-4xl opacity-20">📝</span>
-                  <p className={`text-sm ${isDark ? "text-slate-500" : "text-slate-400"}`}>Nenhuma nota ainda</p>
-                  <button
-                    onClick={() => setNotesEditMode(true)}
-                    className="rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white px-4 py-2 text-xs font-medium transition shadow shadow-indigo-500/30"
-                  >
-                    + Adicionar nota
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {/* Footer — character count */}
-            {(notesEditMode || selected.markdown) && (
-              <div
-                className={`px-5 py-2.5 border-t flex items-center justify-between ${isDark ? "border-white/8" : "border-black/8"}`}
+          }
+          headerExtra={
+            notesEditMode ? (
+              <button
+                onClick={() => setNotesEditMode(false)}
+                className="rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white px-3 py-1.5 text-xs font-medium transition shadow shadow-indigo-500/30"
               >
-                <span className={`text-xs ${isDark ? "text-slate-600" : "text-slate-400"}`}>
+                ✓ Concluir
+              </button>
+            ) : (
+              <button
+                onClick={() => setNotesEditMode(true)}
+                className={`rounded-xl border px-3 py-1.5 text-xs font-medium transition ${btn}`}
+              >
+                ✎ Editar
+              </button>
+            )
+          }
+          footer={
+            (notesEditMode || selected.markdown) && (
+              <>
+                <span className={`mr-auto text-xs ${isDark ? "text-slate-600" : "text-slate-400"}`}>
                   {(selected.markdown || "").length} caracteres
                 </span>
                 {selected.markdown && !notesEditMode && (
@@ -3420,10 +3245,44 @@ export default function App() {
                     Limpar nota
                   </button>
                 )}
-              </div>
-            )}
-          </div>
-        </div>
+              </>
+            )
+          }
+          bodyClassName=""
+        >
+          {notesEditMode ? (
+            <textarea
+              autoFocus
+              value={selected.markdown || ""}
+              onChange={(ev) => updateNodeFn(selected.id, { markdown: ev.target.value })}
+              placeholder="Escreva sua nota aqui..."
+              className={`w-full h-full min-h-[280px] px-5 py-4 text-sm leading-relaxed resize-none outline-none bg-transparent ${isDark ? "text-slate-200 placeholder:text-slate-600" : "text-slate-800 placeholder:text-slate-400"}`}
+            />
+          ) : selected.markdown ? (
+            <div className="px-5 py-4">
+              {selected.markdown.split("\n").map((line, i) =>
+                line.trim() === "" ? (
+                  <div key={i} className="h-3" />
+                ) : (
+                  <p key={i} className={`text-sm leading-relaxed ${isDark ? "text-slate-200" : "text-slate-800"}`}>
+                    {line}
+                  </p>
+                ),
+              )}
+            </div>
+          ) : (
+            <div className="flex flex-col items-center justify-center py-16 gap-3">
+              <span className="text-4xl opacity-20">📝</span>
+              <p className={`text-sm ${isDark ? "text-slate-500" : "text-slate-400"}`}>Nenhuma nota ainda</p>
+              <button
+                onClick={() => setNotesEditMode(true)}
+                className="rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white px-4 py-2 text-xs font-medium transition shadow shadow-indigo-500/30"
+              >
+                + Adicionar nota
+              </button>
+            </div>
+          )}
+        </Modal>
       )}
 
       {/* ─── CHECKLIST MODAL ────────────────────────── */}
@@ -3461,137 +3320,24 @@ export default function App() {
           }
 
           return (
-            <div
-              className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-md p-4"
-              onClick={() => setShowChecklistModal(false)}
-            >
-              <div
-                role="dialog"
-                aria-modal="true"
-                onClick={(ev) => ev.stopPropagation()}
-                className={`w-full max-w-md rounded-3xl border shadow-2xl flex flex-col ${isDark ? "border-white/10 bg-[#0c0f1a]" : "border-black/8 bg-white"}`}
-                style={{ maxHeight: "82vh" }}
-              >
-                {/* Header */}
+            <Modal
+              open
+              onClose={() => setShowChecklistModal(false)}
+              title="Checklist"
+              description={clNode.title}
+              isDark={isDark}
+              size="md"
+              headerIcon={
                 <div
-                  className={`flex items-center gap-3 px-5 py-4 border-b ${isDark ? "border-white/8" : "border-black/8"}`}
+                  className={`h-9 w-9 shrink-0 rounded-xl ${iconBg(clNode.tone, isDark)} flex items-center justify-center text-base shadow`}
                 >
-                  <div
-                    className={`h-9 w-9 shrink-0 rounded-xl ${iconBg(clNode.tone, isDark)} flex items-center justify-center text-base shadow`}
-                  >
-                    {clNode.icon || "☑"}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className={`text-[11px] font-medium ${isDark ? "text-slate-500" : "text-slate-400"}`}>
-                      Checklist
-                    </p>
-                    <h3 className="text-sm font-semibold truncate">{clNode.title}</h3>
-                  </div>
-                  <button
-                    onClick={() => setShowChecklistModal(false)}
-                    className={`rounded-xl border w-8 h-8 flex items-center justify-center text-sm transition ${btn}`}
-                  >
-                    ×
-                  </button>
+                  {clNode.icon || "☑"}
                 </div>
-
-                {/* Progress bar */}
-                {list.length > 0 && (
-                  <div className={`px-5 pt-3 pb-2`}>
-                    <div className="flex items-center justify-between mb-1.5">
-                      <span className={`text-[11px] font-medium ${isDark ? "text-slate-400" : "text-slate-500"}`}>
-                        {done} de {list.length} concluído{done !== 1 ? "s" : ""}
-                      </span>
-                      <span
-                        className={`text-[11px] font-bold ${pct === 100 ? "text-emerald-400" : isDark ? "text-slate-400" : "text-slate-500"}`}
-                      >
-                        {pct}%
-                      </span>
-                    </div>
-                    <div className={`h-1.5 w-full rounded-full ${isDark ? "bg-white/8" : "bg-black/8"}`}>
-                      <div
-                        className={`h-full rounded-full transition-all duration-500 ${pct === 100 ? "bg-emerald-400" : "bg-indigo-400"}`}
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {/* Items */}
-                <div className="flex-1 min-h-0 overflow-y-auto custom-scroll px-3 py-2">
-                  {list.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center py-10 gap-2">
-                      <span className="text-3xl opacity-20">☑</span>
-                      <p className={`text-sm ${isDark ? "text-slate-500" : "text-slate-400"}`}>Nenhum item ainda</p>
-                    </div>
-                  ) : (
-                    <div className="space-y-1">
-                      {list.map((c, i) => (
-                        <div
-                          key={i}
-                          className={`group flex items-center gap-3 rounded-xl px-3 py-2.5 transition ${isDark ? "hover:bg-white/4" : "hover:bg-black/3"}`}
-                        >
-                          <button
-                            onClick={() => toggleItem(i)}
-                            className={`shrink-0 w-5 h-5 rounded-md border-2 flex items-center justify-center transition ${
-                              c.done
-                                ? "bg-emerald-500 border-emerald-500 text-white"
-                                : isDark
-                                  ? "border-white/20 hover:border-indigo-400"
-                                  : "border-black/20 hover:border-indigo-500"
-                            }`}
-                          >
-                            {c.done && <span className="text-[10px] font-bold">✓</span>}
-                          </button>
-                          <span
-                            className={`flex-1 text-sm leading-snug ${c.done ? "line-through " + (isDark ? "text-slate-500" : "text-slate-400") : ""}`}
-                          >
-                            {c.text}
-                          </span>
-                          <button
-                            onClick={() => removeItem(i)}
-                            className={`opacity-0 group-hover:opacity-100 text-xs transition rounded px-1 py-0.5 ${isDark ? "text-slate-500 hover:text-rose-400" : "text-slate-400 hover:text-rose-500"}`}
-                          >
-                            ✕
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Add item */}
-                <div className={`px-4 py-3 border-t ${isDark ? "border-white/8" : "border-black/8"}`}>
-                  <form
-                    onSubmit={(ev) => {
-                      ev.preventDefault();
-                      addItem();
-                    }}
-                    className="flex gap-2"
-                  >
-                    <input
-                      autoFocus={list.length === 0}
-                      value={newCheckItem}
-                      onChange={(ev) => setNewCheckItem(ev.target.value)}
-                      placeholder="Adicionar item…"
-                      className={`flex-1 rounded-xl border px-3 py-2 text-sm outline-none ${inp}`}
-                    />
-                    <button
-                      type="submit"
-                      disabled={!newCheckItem.trim()}
-                      className="rounded-xl bg-indigo-500 hover:bg-indigo-400 disabled:opacity-40 text-white px-3 py-2 text-sm font-medium transition"
-                    >
-                      +
-                    </button>
-                  </form>
-                </div>
-
-                {/* Footer */}
-                {done > 0 && (
-                  <div
-                    className={`px-5 py-2.5 border-t flex items-center justify-between ${isDark ? "border-white/8" : "border-black/8"}`}
-                  >
-                    <span className={`text-[11px] ${isDark ? "text-slate-600" : "text-slate-400"}`}>
+              }
+              footer={
+                done > 0 && (
+                  <>
+                    <span className={`mr-auto text-[11px] ${isDark ? "text-slate-600" : "text-slate-400"}`}>
                       {done} item{done !== 1 ? "s" : ""} concluído{done !== 1 ? "s" : ""}
                     </span>
                     <button
@@ -3600,265 +3346,355 @@ export default function App() {
                     >
                       Limpar concluídos
                     </button>
+                  </>
+                )
+              }
+              bodyClassName=""
+            >
+              {/* Progress bar */}
+              {list.length > 0 && (
+                <div className={`px-5 pt-3 pb-2`}>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className={`text-[11px] font-medium ${isDark ? "text-slate-400" : "text-slate-500"}`}>
+                      {done} de {list.length} concluído{done !== 1 ? "s" : ""}
+                    </span>
+                    <span
+                      className={`text-[11px] font-bold ${pct === 100 ? "text-emerald-400" : isDark ? "text-slate-400" : "text-slate-500"}`}
+                    >
+                      {pct}%
+                    </span>
+                  </div>
+                  <div className={`h-1.5 w-full rounded-full ${isDark ? "bg-white/8" : "bg-black/8"}`}>
+                    <div
+                      className={`h-full rounded-full transition-all duration-500 ${pct === 100 ? "bg-emerald-400" : "bg-indigo-400"}`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Items */}
+              <div className="flex-1 min-h-0 overflow-y-auto custom-scroll px-3 py-2">
+                {list.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center py-10 gap-2">
+                    <span className="text-3xl opacity-20">☑</span>
+                    <p className={`text-sm ${isDark ? "text-slate-500" : "text-slate-400"}`}>Nenhum item ainda</p>
+                  </div>
+                ) : (
+                  <div className="space-y-1">
+                    {list.map((c, i) => (
+                      <div
+                        key={i}
+                        className={`group flex items-center gap-3 rounded-xl px-3 py-2.5 transition ${isDark ? "hover:bg-white/4" : "hover:bg-black/3"}`}
+                      >
+                        <button
+                          onClick={() => toggleItem(i)}
+                          className={`shrink-0 w-5 h-5 rounded-md border-2 flex items-center justify-center transition ${
+                            c.done
+                              ? "bg-emerald-500 border-emerald-500 text-white"
+                              : isDark
+                                ? "border-white/20 hover:border-indigo-400"
+                                : "border-black/20 hover:border-indigo-500"
+                          }`}
+                        >
+                          {c.done && <span className="text-[10px] font-bold">✓</span>}
+                        </button>
+                        <span
+                          className={`flex-1 text-sm leading-snug ${c.done ? "line-through " + (isDark ? "text-slate-500" : "text-slate-400") : ""}`}
+                        >
+                          {c.text}
+                        </span>
+                        <button
+                          onClick={() => removeItem(i)}
+                          className={`opacity-0 group-hover:opacity-100 text-xs transition rounded px-1 py-0.5 ${isDark ? "text-slate-500 hover:text-rose-400" : "text-slate-400 hover:text-rose-500"}`}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    ))}
                   </div>
                 )}
               </div>
-            </div>
+
+              {/* Add item */}
+              <div className={`px-4 py-3 border-t ${isDark ? "border-white/8" : "border-black/8"}`}>
+                <form
+                  onSubmit={(ev) => {
+                    ev.preventDefault();
+                    addItem();
+                  }}
+                  className="flex gap-2"
+                >
+                  <input
+                    autoFocus={list.length === 0}
+                    value={newCheckItem}
+                    onChange={(ev) => setNewCheckItem(ev.target.value)}
+                    placeholder="Adicionar item…"
+                    className={`flex-1 rounded-xl border px-3 py-2 text-sm outline-none ${inp}`}
+                  />
+                  <button
+                    type="submit"
+                    disabled={!newCheckItem.trim()}
+                    className="rounded-xl bg-indigo-500 hover:bg-indigo-400 disabled:opacity-40 text-white px-3 py-2 text-sm font-medium transition"
+                  >
+                    +
+                  </button>
+                </form>
+              </div>
+            </Modal>
           );
         })()}
 
       {/* ─── LAYOUT MODAL ───────────────────────────── */}
-      {showLayoutModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
-          onClick={() => setShowLayoutModal(false)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            onClick={(ev) => ev.stopPropagation()}
-            className={`w-full max-w-3xl rounded-3xl border shadow-2xl overflow-hidden ${isDark ? "border-white/10 bg-[#0a0c18]" : "border-black/10 bg-white"}`}
-          >
-            {/* Header */}
-            <div
-              className={`flex items-center justify-between px-6 py-5 border-b ${isDark ? "border-white/10" : "border-black/10"}`}
+      <Modal
+        open={showLayoutModal}
+        onClose={() => setShowLayoutModal(false)}
+        title="Organizar layout"
+        description={`Escolha um modelo para reorganizar os ${map.nodes.length} nós automaticamente`}
+        isDark={isDark}
+        size="3xl"
+        headerIcon={<Icon name="sparkles" size={18} className="mt-0.5 shrink-0 text-indigo-400" />}
+        footer={
+          <p className={`mr-auto text-xs ${isDark ? "text-slate-500" : "text-slate-400"}`}>
+            Modelo atual do mapa: <span className="font-semibold text-indigo-400">{templateLabel(map.template)}</span>
+            {activePreset ? <> · organizado como {activePreset.label}</> : null}
+          </p>
+        }
+      >
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          {PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              onClick={() => applyPreset(preset.id)}
+              className={`group rounded-2xl border p-3 text-left transition-all hover:border-indigo-400/60 hover:scale-[1.02] active:scale-[0.98] ${isDark ? "border-white/10 bg-white/[.03] hover:bg-indigo-500/8" : "border-black/10 bg-slate-50 hover:bg-indigo-50"}`}
             >
-              <div>
-                <h3 className="text-xl font-bold">🪄 Organizar layout</h3>
-                <p className={`text-sm mt-0.5 ${isDark ? "text-slate-400" : "text-slate-500"}`}>
-                  Escolha um modelo para reorganizar os {map.nodes.length} nós automaticamente
-                </p>
-              </div>
-              <button
-                onClick={() => setShowLayoutModal(false)}
-                className={`rounded-xl border px-3 py-1.5 text-xs ${btn}`}
+              <div
+                className={`${isDark ? "text-indigo-300/70 group-hover:text-indigo-300" : "text-indigo-600/70 group-hover:text-indigo-600"} transition-colors`}
               >
-                Fechar
-              </button>
-            </div>
-
-            <div className="p-6 grid grid-cols-2 gap-3 md:grid-cols-4">
-              {PRESETS.map((preset) => (
-                <button
-                  key={preset.id}
-                  onClick={() => applyPreset(preset.id)}
-                  className={`group rounded-2xl border p-3 text-left transition-all hover:border-indigo-400/60 hover:scale-[1.02] active:scale-[0.98] ${isDark ? "border-white/10 bg-white/[.03] hover:bg-indigo-500/8" : "border-black/10 bg-slate-50 hover:bg-indigo-50"}`}
-                >
-                  <div
-                    className={`${isDark ? "text-indigo-300/70 group-hover:text-indigo-300" : "text-indigo-600/70 group-hover:text-indigo-600"} transition-colors`}
-                  >
-                    <PresetPreview preset={preset} />
-                  </div>
-                  <div className="mt-2 flex items-center gap-1.5">
-                    <span className="text-base">{preset.icon}</span>
-                    <span className="text-sm font-semibold">{preset.label}</span>
-                  </div>
-                  <p className={`text-[11px] mt-1 leading-snug ${isDark ? "text-slate-400" : "text-slate-500"}`}>
-                    {preset.desc}
-                  </p>
-                </button>
-              ))}
-            </div>
-
-            {/* Status: o card aplica na hora, então o rodapé só informa o estado */}
-            <div className={`px-6 py-3 border-t ${isDark ? "border-white/8" : "border-black/8"}`}>
-              <p className={`text-xs ${isDark ? "text-slate-500" : "text-slate-400"}`}>
-                Modelo atual do mapa: <span className="font-semibold text-indigo-400">{map.template}</span>
-                {activePreset ? <> · organizado como {activePreset.label}</> : null}
+                <PresetPreview preset={preset} />
+              </div>
+              <div className="mt-2 flex items-center gap-1.5">
+                <span className="text-base">{preset.icon}</span>
+                <span className="text-sm font-semibold">{preset.label}</span>
+              </div>
+              <p className={`text-[11px] mt-1 leading-snug ${isDark ? "text-slate-400" : "text-slate-500"}`}>
+                {preset.desc}
               </p>
-            </div>
-          </div>
+            </button>
+          ))}
         </div>
-      )}
+      </Modal>
 
       {/* ─── BACKGROUND PANEL ───────────────────────── */}
-      {showBgPanel && (
+      <Modal
+        open={showBgPanel}
+        onClose={() => setShowBgPanel(false)}
+        title="Pano de fundo"
+        description="Escolha um tema visual para o seu canvas"
+        isDark={isDark}
+        size="3xl"
+        headerIcon={<Icon name="palette" size={18} className="mt-0.5 shrink-0 text-indigo-400" />}
+        bodyClassName="overflow-y-auto custom-scroll"
+      >
+        {/* Live preview strip */}
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
-          onClick={() => setShowBgPanel(false)}
+          className="relative h-24 shrink-0 overflow-hidden"
+          aria-hidden="true"
+          style={{
+            backgroundColor: isDark ? background.baseDark : background.baseLight,
+            backgroundImage:
+              `radial-gradient(ellipse at 20% 50%, ${background.glowA}, transparent 55%), ` +
+              `radial-gradient(ellipse at 80% 50%, ${background.glowB}, transparent 50%), ` +
+              (background.glowC ? `radial-gradient(ellipse at 50% 10%, ${background.glowC}, transparent 50%)` : ""),
+          }}
         >
-          <div
-            role="dialog"
-            aria-modal="true"
-            onClick={(ev) => ev.stopPropagation()}
-            className={`w-full max-w-3xl rounded-3xl border shadow-2xl overflow-hidden ${isDark ? "border-white/10 bg-[#0a0c18]" : "border-black/10 bg-white"}`}
-          >
-            {/* Header with live preview strip */}
+          {background.pattern && background.pattern !== "none" && (
             <div
-              className="h-24 relative overflow-hidden"
+              className="absolute inset-0 opacity-[0.14]"
               style={{
-                backgroundColor: isDark ? background.baseDark : background.baseLight,
-                backgroundImage:
-                  `radial-gradient(ellipse at 20% 50%, ${background.glowA}, transparent 55%), ` +
-                  `radial-gradient(ellipse at 80% 50%, ${background.glowB}, transparent 50%), ` +
-                  (background.glowC ? `radial-gradient(ellipse at 50% 10%, ${background.glowC}, transparent 50%)` : ""),
+                backgroundImage: PATTERN_CSS[background.pattern],
+                backgroundSize: PATTERN_SIZES[background.pattern],
               }}
-            >
-              {background.pattern && background.pattern !== "none" && (
-                <div
-                  className="absolute inset-0 opacity-[0.14]"
-                  style={{
-                    backgroundImage: PATTERN_CSS[background.pattern],
-                    backgroundSize: PATTERN_SIZES[background.pattern],
-                  }}
-                />
-              )}
-              <div className="absolute inset-0 flex items-center px-6">
-                <div>
-                  <h3 className="text-xl font-bold text-white drop-shadow-lg">🎨 Pano de fundo</h3>
-                  <p className="text-sm text-white/70">Escolha um tema visual para o seu canvas</p>
-                </div>
-                <button
-                  onClick={() => setShowBgPanel(false)}
-                  className="ml-auto rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 px-3 py-1.5 text-xs text-white/80 backdrop-blur-sm transition"
-                >
-                  Fechar
-                </button>
-              </div>
-            </div>
+            />
+          )}
+        </div>
 
-            <div className="p-6">
-              {/* Preset grid */}
-              <p className="text-xs font-semibold uppercase tracking-widest text-slate-500 mb-3">Temas</p>
-              <div className="grid grid-cols-3 gap-2.5 md:grid-cols-5">
-                {BACKGROUND_PRESETS.map((preset) => (
-                  <button
-                    key={preset.name}
-                    onClick={() => applyBackground(preset)}
-                    className={`group overflow-hidden rounded-2xl border transition-all ${background.name === preset.name ? "border-indigo-400 ring-2 ring-indigo-400/30 scale-[1.03]" : isDark ? "border-white/10 hover:border-white/25 hover:scale-[1.02]" : "border-black/10 hover:border-black/20 hover:scale-[1.02]"}`}
-                  >
+        <div className="p-6">
+          {/* Preset grid */}
+          <p className="text-xs font-semibold uppercase tracking-widest text-slate-500 mb-3">Temas</p>
+          <div className="grid grid-cols-3 gap-2.5 md:grid-cols-5">
+            {BACKGROUND_PRESETS.map((preset) => (
+              <button
+                key={preset.name}
+                onClick={() => applyBackground(preset)}
+                className={`group overflow-hidden rounded-2xl border transition-all ${background.name === preset.name ? "border-indigo-400 ring-2 ring-indigo-400/30 scale-[1.03]" : isDark ? "border-white/10 hover:border-white/25 hover:scale-[1.02]" : "border-black/10 hover:border-black/20 hover:scale-[1.02]"}`}
+              >
+                <div
+                  className="h-16 w-full relative overflow-hidden"
+                  style={{
+                    backgroundColor: isDark ? preset.baseDark : preset.baseLight,
+                    backgroundImage:
+                      `radial-gradient(ellipse at 25% 30%, ${preset.glowA}, transparent 55%), ` +
+                      `radial-gradient(ellipse at 80% 75%, ${preset.glowB}, transparent 50%), ` +
+                      (preset.glowC ? `radial-gradient(ellipse at 65% 15%, ${preset.glowC}, transparent 50%)` : ""),
+                  }}
+                >
+                  {preset.pattern && preset.pattern !== "none" && (
                     <div
-                      className="h-16 w-full relative overflow-hidden"
+                      className="absolute inset-0 opacity-[0.18]"
                       style={{
-                        backgroundColor: isDark ? preset.baseDark : preset.baseLight,
-                        backgroundImage:
-                          `radial-gradient(ellipse at 25% 30%, ${preset.glowA}, transparent 55%), ` +
-                          `radial-gradient(ellipse at 80% 75%, ${preset.glowB}, transparent 50%), ` +
-                          (preset.glowC ? `radial-gradient(ellipse at 65% 15%, ${preset.glowC}, transparent 50%)` : ""),
+                        backgroundImage: PATTERN_CSS[preset.pattern],
+                        backgroundSize: PATTERN_SIZES[preset.pattern],
                       }}
-                    >
-                      {preset.pattern && preset.pattern !== "none" && (
-                        <div
-                          className="absolute inset-0 opacity-[0.18]"
-                          style={{
-                            backgroundImage: PATTERN_CSS[preset.pattern],
-                            backgroundSize: PATTERN_SIZES[preset.pattern],
-                          }}
-                        />
-                      )}
-                      {/* Badges */}
-                      <div className="absolute bottom-1 right-1 flex gap-1">
-                        {preset.animated && (
-                          <span className="rounded text-[9px] px-1 bg-white/20 text-white/90 backdrop-blur-sm">
-                            ✦ anim
-                          </span>
-                        )}
-                        {preset.pattern && preset.pattern !== "none" && (
-                          <span className="rounded text-[9px] px-1 bg-white/20 text-white/90 backdrop-blur-sm">
-                            {preset.pattern}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <div className={`px-2 py-1.5 ${isDark ? "bg-white/[.03]" : "bg-slate-50"}`}>
-                      <p className="text-xs font-semibold truncate">{preset.name}</p>
-                    </div>
+                    />
+                  )}
+                  {/* Badges */}
+                  <div className="absolute bottom-1 right-1 flex gap-1">
+                    {preset.animated && (
+                      <span className="rounded text-[9px] px-1 bg-white/20 text-white/90 backdrop-blur-sm">✦ anim</span>
+                    )}
+                    {preset.pattern && preset.pattern !== "none" && (
+                      <span className="rounded text-[9px] px-1 bg-white/20 text-white/90 backdrop-blur-sm">
+                        {preset.pattern}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div className={`px-2 py-1.5 ${isDark ? "bg-white/[.03]" : "bg-slate-50"}`}>
+                  <p className="text-xs font-semibold truncate">{preset.name}</p>
+                </div>
+              </button>
+            ))}
+          </div>
+
+          {/* Pattern & animation toggles */}
+          <div className="mt-5 grid grid-cols-2 gap-3">
+            <div
+              className={`rounded-2xl border p-4 ${isDark ? "border-white/10 bg-white/[.03]" : "border-black/10 bg-slate-50"}`}
+            >
+              <p className="text-xs font-semibold uppercase tracking-widest text-slate-500 mb-3">Padrão de grade</p>
+              <div className="flex gap-2 flex-wrap">
+                {(["none", "grid", "dots", "hex", "crosshatch"] as const).map((p) => (
+                  <button
+                    key={p}
+                    onClick={() => applyBackground((b) => ({ ...b, name: "Personalizado", pattern: p }))}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-medium border transition ${background.pattern === p ? "border-indigo-400 bg-indigo-500/20 text-indigo-300" : isDark ? "border-white/10 bg-white/5 hover:bg-white/10 text-slate-300" : "border-black/10 bg-white hover:bg-slate-100 text-slate-700"}`}
+                  >
+                    {p === "none"
+                      ? "Nenhum"
+                      : p === "grid"
+                        ? "Grade"
+                        : p === "dots"
+                          ? "Pontos"
+                          : p === "hex"
+                            ? "Hexágono"
+                            : "Xadrez"}
                   </button>
                 ))}
               </div>
+            </div>
 
-              {/* Pattern & animation toggles */}
-              <div className="mt-5 grid grid-cols-2 gap-3">
-                <div
-                  className={`rounded-2xl border p-4 ${isDark ? "border-white/10 bg-white/[.03]" : "border-black/10 bg-slate-50"}`}
-                >
-                  <p className="text-xs font-semibold uppercase tracking-widest text-slate-500 mb-3">Padrão de grade</p>
-                  <div className="flex gap-2 flex-wrap">
-                    {(["none", "grid", "dots", "hex", "crosshatch"] as const).map((p) => (
-                      <button
-                        key={p}
-                        onClick={() => applyBackground((b) => ({ ...b, name: "Personalizado", pattern: p }))}
-                        className={`rounded-lg px-3 py-1.5 text-xs font-medium border transition ${background.pattern === p ? "border-indigo-400 bg-indigo-500/20 text-indigo-300" : isDark ? "border-white/10 bg-white/5 hover:bg-white/10 text-slate-300" : "border-black/10 bg-white hover:bg-slate-100 text-slate-700"}`}
-                      >
-                        {p === "none"
-                          ? "Nenhum"
-                          : p === "grid"
-                            ? "Grade"
-                            : p === "dots"
-                              ? "Pontos"
-                              : p === "hex"
-                                ? "Hexágono"
-                                : "Xadrez"}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div
-                  className={`rounded-2xl border p-4 ${isDark ? "border-white/10 bg-white/[.03]" : "border-black/10 bg-slate-50"}`}
-                >
-                  <p className="text-xs font-semibold uppercase tracking-widest text-slate-500 mb-3">Animação</p>
-                  <button
-                    onClick={() => applyBackground((b) => ({ ...b, name: "Personalizado", animated: !b.animated }))}
-                    className={`rounded-xl border px-4 py-2 text-sm font-medium transition w-full ${background.animated ? "border-indigo-400 bg-indigo-500/20 text-indigo-300" : isDark ? "border-white/10 bg-white/5 text-slate-300 hover:bg-white/10" : "border-black/10 bg-white text-slate-700 hover:bg-slate-100"}`}
-                  >
-                    {background.animated ? "✦ Ativada — aurora suave" : "○ Desativada — estático"}
-                  </button>
-                </div>
-              </div>
-
-              {/* Custom colors */}
-              <div
-                className={`mt-3 rounded-2xl border p-4 ${isDark ? "border-white/10 bg-white/[.03]" : "border-black/10 bg-slate-50"}`}
+            <div
+              className={`rounded-2xl border p-4 ${isDark ? "border-white/10 bg-white/[.03]" : "border-black/10 bg-slate-50"}`}
+            >
+              <p className="text-xs font-semibold uppercase tracking-widest text-slate-500 mb-3">Animação</p>
+              <button
+                onClick={() => applyBackground((b) => ({ ...b, name: "Personalizado", animated: !b.animated }))}
+                className={`rounded-xl border px-4 py-2 text-sm font-medium transition w-full ${background.animated ? "border-indigo-400 bg-indigo-500/20 text-indigo-300" : isDark ? "border-white/10 bg-white/5 text-slate-300 hover:bg-white/10" : "border-black/10 bg-white text-slate-700 hover:bg-slate-100"}`}
               >
-                <p className="text-xs font-semibold uppercase tracking-widest text-slate-500 mb-3">
-                  Cores personalizadas
-                </p>
-                <div className="grid grid-cols-3 gap-3 md:grid-cols-6">
-                  <ColorInput
-                    label="Base"
-                    value={background.baseDark}
-                    onChange={(v) => applyBackground((b) => ({ ...b, name: "Personalizado", baseDark: v }))}
-                  />
-                  <ColorInput
-                    label="Base clara"
-                    value={background.baseLight}
-                    onChange={(v) => applyBackground((b) => ({ ...b, name: "Personalizado", baseLight: v }))}
-                  />
-                  <ColorInput
-                    label="Brilho A"
-                    value={rgbaToHex(background.glowA)}
-                    onChange={(v) =>
-                      applyBackground((b) => ({ ...b, name: "Personalizado", glowA: hexToRgba(v, 0.65) }))
-                    }
-                  />
-                  <ColorInput
-                    label="Brilho B"
-                    value={rgbaToHex(background.glowB)}
-                    onChange={(v) =>
-                      applyBackground((b) => ({ ...b, name: "Personalizado", glowB: hexToRgba(v, 0.55) }))
-                    }
-                  />
-                  <ColorInput
-                    label="Brilho C"
-                    value={rgbaToHex(background.glowC ?? "#000000")}
-                    onChange={(v) =>
-                      applyBackground((b) => ({ ...b, name: "Personalizado", glowC: hexToRgba(v, 0.4) }))
-                    }
-                  />
-                  <ColorInput
-                    label="Brilho D"
-                    value={rgbaToHex(background.glowD ?? "#000000")}
-                    onChange={(v) =>
-                      applyBackground((b) => ({ ...b, name: "Personalizado", glowD: hexToRgba(v, 0.3) }))
-                    }
-                  />
-                </div>
-              </div>
+                {background.animated ? "✦ Ativada — aurora suave" : "○ Desativada — estático"}
+              </button>
+            </div>
+          </div>
+
+          {/* Custom colors */}
+          <div
+            className={`mt-3 rounded-2xl border p-4 ${isDark ? "border-white/10 bg-white/[.03]" : "border-black/10 bg-slate-50"}`}
+          >
+            <p className="text-xs font-semibold uppercase tracking-widest text-slate-500 mb-3">Cores personalizadas</p>
+            <div className="grid grid-cols-3 gap-3 md:grid-cols-6">
+              <ColorInput
+                label="Base"
+                value={background.baseDark}
+                onChange={(v) => applyBackground((b) => ({ ...b, name: "Personalizado", baseDark: v }))}
+              />
+              <ColorInput
+                label="Base clara"
+                value={background.baseLight}
+                onChange={(v) => applyBackground((b) => ({ ...b, name: "Personalizado", baseLight: v }))}
+              />
+              <ColorInput
+                label="Brilho A"
+                value={rgbaToHex(background.glowA)}
+                onChange={(v) => applyBackground((b) => ({ ...b, name: "Personalizado", glowA: hexToRgba(v, 0.65) }))}
+              />
+              <ColorInput
+                label="Brilho B"
+                value={rgbaToHex(background.glowB)}
+                onChange={(v) => applyBackground((b) => ({ ...b, name: "Personalizado", glowB: hexToRgba(v, 0.55) }))}
+              />
+              <ColorInput
+                label="Brilho C"
+                value={rgbaToHex(background.glowC ?? "#000000")}
+                onChange={(v) => applyBackground((b) => ({ ...b, name: "Personalizado", glowC: hexToRgba(v, 0.4) }))}
+              />
+              <ColorInput
+                label="Brilho D"
+                value={rgbaToHex(background.glowD ?? "#000000")}
+                onChange={(v) => applyBackground((b) => ({ ...b, name: "Personalizado", glowD: hexToRgba(v, 0.3) }))}
+              />
             </div>
           </div>
         </div>
+      </Modal>
+
+      {/* ─── ATALHOS ────────────────────────────────── */}
+      <Modal
+        open={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
+        title="Atalhos"
+        description="Teclas do editor"
+        isDark={isDark}
+        size="xl"
+        headerIcon={<Icon name="keyboard" size={18} className="mt-0.5 shrink-0 text-indigo-400" />}
+      >
+        <ul className="grid gap-x-8 gap-y-2.5 sm:grid-cols-2">
+          {SHORTCUTS.map((shortcut) => (
+            <li key={shortcut.action} className="flex items-center justify-between gap-3 text-sm">
+              <span className={isDark ? "text-slate-300" : "text-slate-600"}>{shortcut.action}</span>
+              <kbd
+                className={`shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[11px] ${isDark ? "border-white/10 bg-white/5 text-slate-300" : "border-black/10 bg-slate-100 text-slate-600"}`}
+              >
+                {shortcut.keys}
+              </kbd>
+            </li>
+          ))}
+        </ul>
+      </Modal>
+
+      {/* ─── CONFIRMAÇÃO / AVISOS ───────────────────── */}
+      <ConfirmDialog
+        open={!!confirmRequest}
+        title={confirmRequest?.title ?? ""}
+        message={confirmRequest?.message ?? ""}
+        isDark={isDark}
+        confirmLabel={confirmRequest?.confirmLabel}
+        danger={confirmRequest?.danger}
+        onConfirm={() => resolveConfirm(true)}
+        onCancel={() => resolveConfirm(false)}
+      />
+      {/* ─── APRESENTAÇÃO NÓ A NÓ ───────────────────── */}
+      {presenting && (
+        <PresentationView
+          map={map}
+          isDark={isDark}
+          startId={selected?.id ?? null}
+          onClose={() => setPresenting(false)}
+        />
       )}
+      {/* ─── FOLHA DE IMPRESSÃO / PDF ────────────────── */}
+      <PrintSheet map={map} isDark={isDark} />
+      <ToastViewport isDark={isDark} />
 
       <CloseFailureDialog
         open={closeDialogOpen}

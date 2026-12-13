@@ -4,6 +4,9 @@ export type AttachmentTarget =
 const WINDOWS_ABSOLUTE_PATH = /^[a-z]:[\\/]/i;
 const WINDOWS_UNC_PATH = /^(?:\\\\|\/\/)/;
 const SCHEME = /^[a-z][a-z\d+.-]*:/i;
+// Aspas de envolvimento vêm do "Copiar como caminho" do Explorer ("C:\...\a.docx")
+// e de colagens de chats/editores. Nenhum caminho válido começa ou termina com elas.
+const WRAPPING_QUOTES = new Set(['"', "'", "`", "\u201C", "\u201D", "\u2018", "\u2019"]);
 const SCHEMELESS_WEB_ADDRESS =
   /^(?:localhost|(?:[a-z\d](?:[a-z\d-]*[a-z\d])?\.)+[a-z]{2,}|(?:\d{1,3}\.){3}\d{1,3}|\[[\da-f:]+\])(?::\d{1,5})?(?:[/?#]|$)/i;
 const BLOCKED_EXTENSIONS = new Set([
@@ -61,8 +64,46 @@ function hasParentTraversal(path: string): boolean {
   return path.split(/[\\/]+/).some((segment) => segment === "..");
 }
 
+/**
+ * Normaliza o texto colado pelo usuário sem afrouxar a validação: remove
+ * espaços das pontas e aspas de envolvimento (simples, duplas ou tipográficas).
+ * `"C:\Users\Ana\a.docx"` vira `C:\Users\Ana\a.docx`; caminhos relativos
+ * continuam inválidos.
+ */
+function splitAttachmentInput(raw: string): { value: string; quoted: boolean } {
+  let value = raw.trim();
+  let quoted = false;
+  for (let pass = 0; pass < 2; pass += 1) {
+    if (value.length < 2) break;
+    const first = value[0];
+    const last = value[value.length - 1];
+    if (!WRAPPING_QUOTES.has(first) || !WRAPPING_QUOTES.has(last)) break;
+    value = value.slice(1, -1).trim();
+    quoted = true;
+  }
+  return { value, quoted };
+}
+
+export function normalizeAttachmentInput(raw: string): string {
+  return splitAttachmentInput(raw).value;
+}
+
+function shortPreview(value: string): string {
+  const flat = value.replace(/\s+/g, " ").trim();
+  return flat.length > 80 ? `${flat.slice(0, 77)}...` : flat;
+}
+
+// Mensagem acionável: explica o formato esperado sem repetir a validação.
+function notAbsoluteReason(value: string): string {
+  const completePath = "C:\\Users\\voce\\Documents\\arquivo.docx";
+  if (value.startsWith("~") || /^%[^%\\/]+%/.test(value)) {
+    return `Atalhos como ~ e %VARIAVEL% não são expandidos. Informe o caminho completo, como ${completePath}.`;
+  }
+  return `O caminho do arquivo precisa ser absoluto (ex.: ${completePath}). Recebido: ${shortPreview(value)}`;
+}
+
 export function normalizeSchemeLessWebAddress(raw: string): string | null {
-  const value = raw.trim();
+  const value = normalizeAttachmentInput(raw);
   if (!SCHEMELESS_WEB_ADDRESS.test(value)) return null;
   try {
     const url = new URL(`https://${value}`);
@@ -75,10 +116,16 @@ export function normalizeSchemeLessWebAddress(raw: string): string | null {
 
 /** Accepts only web URLs explicitly allowed by the caller or absolute local paths. */
 export function validateAttachmentTarget(raw: string, allowWebUrl: boolean): AttachmentTarget {
-  const value = raw.trim();
+  // Texto entre aspas vem do "Copiar como caminho" do Explorer: é sempre caminho,
+  // nunca endereço web sem esquema ("relatorio.docx" não vira https://relatorio.docx).
+  const { value, quoted } = splitAttachmentInput(raw);
   if (!value || value.includes("\0")) return { kind: "invalid", reason: "Caminho vazio ou inválido." };
   if (WINDOWS_UNC_PATH.test(value)) return { kind: "invalid", reason: "Caminhos de rede não são permitidos." };
-  const webAddress = /^https?:\/\//i.test(value) ? value : allowWebUrl ? normalizeSchemeLessWebAddress(value) : null;
+  const webAddress = /^https?:\/\//i.test(value)
+    ? value
+    : allowWebUrl && !quoted
+      ? normalizeSchemeLessWebAddress(value)
+      : null;
   if (/^https?:\/\//i.test(value) && !allowWebUrl) {
     return { kind: "invalid", reason: "URLs só são permitidas em anexos do tipo URL." };
   }
@@ -114,7 +161,7 @@ export function validateAttachmentTarget(raw: string, allowWebUrl: boolean): Att
       let path = decodeURIComponent(url.pathname);
       if (/^\/[a-z]:\//i.test(path)) path = path.slice(1);
       if (!path.startsWith("/") && !WINDOWS_ABSOLUTE_PATH.test(path)) {
-        return { kind: "invalid", reason: "O caminho do arquivo precisa ser absoluto." };
+        return { kind: "invalid", reason: notAbsoluteReason(path) };
       }
       if (hasParentTraversal(path))
         return { kind: "invalid", reason: "O caminho contém navegação para diretórios superiores." };
@@ -129,7 +176,7 @@ export function validateAttachmentTarget(raw: string, allowWebUrl: boolean): Att
     return { kind: "invalid", reason: "Esquema de URL não permitido." };
   }
   if (!WINDOWS_ABSOLUTE_PATH.test(value) && !value.startsWith("/")) {
-    return { kind: "invalid", reason: "O caminho do arquivo precisa ser absoluto." };
+    return { kind: "invalid", reason: notAbsoluteReason(value) };
   }
   if (hasParentTraversal(value))
     return { kind: "invalid", reason: "O caminho contém navegação para diretórios superiores." };

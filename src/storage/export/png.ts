@@ -1,7 +1,15 @@
 import type { MMap } from "../../core/model";
 import { edgeSegments } from "../../core/geometry";
+import { edgeAnchors, nodeBox } from "../../core/nodeMetrics";
 import { MINIMAL_COLORS, MINIMAL_NODE_WIDTH, minimalEdgeFor, minimalTextBlock } from "../../core/minimal";
-import { download, roundRect, safeName } from "./files";
+import { saveFile, roundRect, safeName } from "./files";
+
+const PNG_FILTERS = [{ name: "Imagem PNG", extensions: ["png"] }];
+
+/** `canvas.toBlob` em forma de promessa (o desenho é síncrono; a codificação não). */
+function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob | null> {
+  return new Promise((resolve) => canvas.toBlob((blob) => resolve(blob)));
+}
 
 // ── Export PNG ────────────────────────────────────────────────────
 /** Desenho do template Minimalista: texto puro, linhas sublinhadas e ponta circular. */
@@ -57,8 +65,8 @@ function drawMinimalPNG(ctx: CanvasRenderingContext2D, map: MMap, minX: number, 
   });
 }
 
-export function exportPNG(map: MMap, themeDark = true) {
-  if (!map.nodes.length) return;
+export function exportPNG(map: MMap, themeDark = true): Promise<unknown> {
+  if (!map.nodes.length) return Promise.resolve(null);
   const pad = 80;
   const xs = map.nodes.map((n) => n.x),
     ys = map.nodes.map((n) => n.y);
@@ -72,14 +80,13 @@ export function exportPNG(map: MMap, themeDark = true) {
   canvas.width = Math.ceil(w);
   canvas.height = Math.ceil(h);
   const ctx = canvas.getContext("2d");
-  if (!ctx) return;
+  if (!ctx) return Promise.resolve(null);
 
   if (map.template === "Minimalista") {
     drawMinimalPNG(ctx, map, minX, minY, w, h);
-    canvas.toBlob((blob) => {
-      if (blob) download(blob, `${safeName(map.title)}.png`);
-    });
-    return;
+    return canvasToBlob(canvas).then((blob) =>
+      blob ? saveFile(blob, `${safeName(map.title)}.png`, PNG_FILTERS) : null,
+    );
   }
 
   ctx.fillStyle = themeDark ? "#080a12" : "#f5f2ec";
@@ -90,12 +97,13 @@ export function exportPNG(map: MMap, themeDark = true) {
     const s = map.nodes.find((n) => n.id === e.source);
     const t = map.nodes.find((n) => n.id === e.target);
     if (!s || !t) return;
+    const anchors = edgeAnchors(s, t);
     ctx.beginPath();
     ctx.strokeStyle = themeDark ? "rgba(165,180,252,0.5)" : "rgba(79,70,229,0.4)";
     ctx.lineWidth = 2;
-    ctx.moveTo(s.x - minX, s.y - minY);
+    ctx.moveTo(anchors.sx - minX, anchors.sy - minY);
     // Mesmos segmentos do canvas/exportadores: o PNG nao pode divergir da tela.
-    for (const segment of edgeSegments(s.x, s.y, t.x, t.y, e.routing)) {
+    for (const segment of edgeSegments(anchors.sx, anchors.sy, anchors.tx, anchors.ty, e.routing)) {
       if (segment.kind === "line") {
         ctx.lineTo(segment.x - minX, segment.y - minY);
       } else {
@@ -113,12 +121,18 @@ export function exportPNG(map: MMap, themeDark = true) {
   });
 
   map.nodes.forEach((n) => {
-    const rx = n.shape === "circle" ? 50 : 60;
-    const ry = n.shape === "circle" ? 50 : 32;
+    const box = nodeBox(n);
     ctx.fillStyle = themeDark ? "rgba(15,23,42,0.85)" : "rgba(255,255,255,0.9)";
     ctx.strokeStyle = themeDark ? "rgba(255,255,255,0.15)" : "rgba(0,0,0,0.1)";
     ctx.lineWidth = 1;
-    roundRect(ctx, n.x - rx - minX, n.y - ry - minY, rx * 2, ry * 2, n.shape === "circle" ? rx : 14);
+    roundRect(
+      ctx,
+      n.x - box.width / 2 - minX,
+      n.y - box.height / 2 - minY,
+      box.width,
+      box.height,
+      n.shape === "circle" ? box.width / 2 : 14,
+    );
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = themeDark ? "#e2e8f0" : "#1e293b";
@@ -128,7 +142,5 @@ export function exportPNG(map: MMap, themeDark = true) {
     ctx.fillText(n.title, n.x - minX, n.y - minY);
   });
 
-  canvas.toBlob((blob) => {
-    if (blob) download(blob, `${safeName(map.title)}.png`);
-  });
+  return canvasToBlob(canvas).then((blob) => (blob ? saveFile(blob, `${safeName(map.title)}.png`, PNG_FILTERS) : null));
 }
