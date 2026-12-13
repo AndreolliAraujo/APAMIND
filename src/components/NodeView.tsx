@@ -57,6 +57,13 @@ function NodeViewImpl({
   actions,
 }: NodeViewProps) {
   const box = nodeBox(node);
+  const isCircle = node.shape === "circle";
+  // Sem ícone, o conteúdo é centralizado na caixa. Antes o título começava na
+  // borda esquerda e, em cartões largos (largura mínima fixa), sobrava um vão à
+  // direita que parecia desalinhamento. No círculo o texto também deixa de
+  // ocupar a altura toda: assim o bloco é centralizado de verdade, com ou sem
+  // ícone.
+  const centered = isCircle || !node.icon;
   return (
     <div
       className={
@@ -64,7 +71,7 @@ function NodeViewImpl({
           ? minimalNodeClass(isRoot, isSelected)
           : `group absolute flex items-center gap-3 border p-3 shadow-xl transition-shadow select-none
         ${shapeClass(node.shape)}
-        ${node.shape === "circle" ? "w-36 h-36 flex-col justify-center text-center !gap-1.5 !p-3" : ""}
+        ${isCircle ? "w-36 h-36 flex-col justify-center text-center !gap-1.5 !p-3" : ""}
         ${
           isSelected
             ? `border-indigo-400 shadow-indigo-500/25 ring-2 ring-indigo-400/25 z-10 ${isDark ? "bg-slate-900/90" : "bg-white/95"}`
@@ -127,7 +134,7 @@ function NodeViewImpl({
               {node.icon}
             </div>
           ) : null}
-          <div className="min-w-0 flex-1">
+          <div className={`min-w-0 ${isCircle ? "" : "flex-1"} ${centered ? "text-center" : ""}`}>
             {isEditing ? (
               <input
                 autoFocus
@@ -152,7 +159,7 @@ function NodeViewImpl({
             {node.checklist && node.checklist.length > 0 && !isEditing && (
               <div className="mt-1 space-y-0.5">
                 {node.checklist.slice(0, 2).map((item, i) => (
-                  <div key={i} className="flex items-center gap-1 text-[10px]">
+                  <div key={i} className={`flex items-center gap-1 text-[10px] ${centered ? "justify-center" : ""}`}>
                     <span className={item.done ? "text-emerald-400" : "text-slate-500"}>{item.done ? "☑" : "☐"}</span>
                     <span className={`truncate ${item.done ? "line-through opacity-50" : ""}`}>{item.text}</span>
                   </div>
@@ -168,7 +175,7 @@ function NodeViewImpl({
                   ev.stopPropagation();
                   actions.onOpenAttachments(node.id);
                 }}
-                className={`mt-1 flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded border transition ${isDark ? "border-white/10 bg-white/5 hover:bg-white/10" : "border-black/5 bg-slate-50 hover:bg-slate-100"}`}
+                className={`mt-1 flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded border transition ${centered ? "justify-center mx-auto" : ""} ${isDark ? "border-white/10 bg-white/5 hover:bg-white/10" : "border-black/5 bg-slate-50 hover:bg-slate-100"}`}
                 title={`${node.attachments.length} anexo(s). Clique para ver/abrir.`}
               >
                 <span className="emoji">{ATTACH_ICONS[node.attachments[0].type]}</span>

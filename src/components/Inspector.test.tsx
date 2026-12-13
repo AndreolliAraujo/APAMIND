@@ -45,6 +45,38 @@ describe("Inspector", () => {
     expect(props.onPatch).toHaveBeenLastCalledWith({ title: "Raiz 2" });
   });
 
+  it("usa a mesma paleta para icone, linha e borda, sem misturar os alvos", () => {
+    const props = inspectorProps();
+    render(<Inspector {...props} />);
+
+    // Padrão: ícone (comportamento antigo, inclusive o rótulo dos tons).
+    fireEvent.click(screen.getByRole("button", { name: "Tom #22d3ee" }));
+    expect(props.onPatch).toHaveBeenLastCalledWith({ tone: 2 });
+
+    fireEvent.click(screen.getByRole("button", { name: "Linha" }));
+    fireEvent.click(screen.getByRole("button", { name: "Tom #a3e635" }));
+    expect(props.onPatch).toHaveBeenLastCalledWith({ lineColor: "#a3e635" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Borda" }));
+    fireEvent.click(screen.getByRole("button", { name: "Tom #34d399" }));
+    expect(props.onPatch).toHaveBeenLastCalledWith({ borderColor: "#34d399" });
+  });
+
+  it("volta a linha e a borda ao padrao", () => {
+    const props = inspectorProps({
+      node: mkNode("Raiz", "", 0, 0, 0, "card", { lineColor: "#22d3ee", borderColor: "#facc15" }),
+    });
+    render(<Inspector {...props} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Linha" }));
+    fireEvent.click(screen.getByRole("button", { name: "Voltar ao padrão" }));
+    expect(props.onPatch).toHaveBeenLastCalledWith({ lineColor: undefined });
+
+    fireEvent.click(screen.getByRole("button", { name: "Borda" }));
+    fireEvent.click(screen.getByRole("button", { name: "Voltar ao padrão" }));
+    expect(props.onPatch).toHaveBeenLastCalledWith({ borderColor: undefined });
+  });
+
   it("ajusta o tamanho pelos botões, com piso e teto", () => {
     const props = inspectorProps();
     render(<Inspector {...props} />);

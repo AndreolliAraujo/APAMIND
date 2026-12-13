@@ -90,6 +90,8 @@ export function validateMMap(raw: unknown): { ok: true; map: MMap } | { ok: fals
       return { ok: false, error: `Nó '${n.id}' com scale inválido` };
     if (n.borderColor !== undefined && typeof n.borderColor !== "string")
       return { ok: false, error: `Nó '${n.id}' com borderColor inválido` };
+    if (n.lineColor !== undefined && typeof n.lineColor !== "string")
+      return { ok: false, error: `Nó '${n.id}' com lineColor inválido` };
     if (typeof n.title !== "string") return { ok: false, error: `Nó '${n.id}' sem 'title'` };
     if (!isFiniteNumber(n.x) || !isFiniteNumber(n.y)) return { ok: false, error: `Nó '${n.id}' com x/y inválido` };
   }
@@ -232,6 +234,8 @@ export function validateWorkspaceIntegrity(ws: Workspace): WorkspaceIssue[] {
       if (typeof node.title !== "string") add("bad-node-title", "Nó sem título.", `${nat}.title`);
       if (!Number.isFinite(node.x) || !Number.isFinite(node.y)) add("bad-node-position", "Nó sem posição válida.", nat);
       if (typeof node.tone !== "number" || !Number.isFinite(node.tone)) add("bad-node-tone", "Nó sem tom válido.", nat);
+      if (node.lineColor !== undefined && typeof node.lineColor !== "string")
+        add("bad-node-line-color", "Cor de linha inválida.", `${nat}.lineColor`);
       if (
         node.attachments !== undefined &&
         (!Array.isArray(node.attachments) ||

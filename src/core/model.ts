@@ -69,6 +69,8 @@ export interface MNode {
   shape: NodeShape;
   scale?: number;
   borderColor?: string;
+  /** Cor própria das conexões que saem deste nó; ausente = acompanha o tom. */
+  lineColor?: string;
 }
 
 export type EdgeStyle = "solid" | "dashed" | "dotted";

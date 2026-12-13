@@ -1,6 +1,7 @@
+import { useState } from "react";
 import type { ReactNode } from "react";
 import { ATTACH_TYPES, type AttachType, type Attachment, type MNode } from "../core/model";
-import { SHAPES, TONE_HEX } from "../ui/theme";
+import { HEX_COLOR, SHAPES, TONE_HEX } from "../ui/theme";
 import { buttonClass, fieldClass, panelClass } from "../ui/tokens";
 import { EmojiPicker } from "./AppControls";
 
@@ -14,17 +15,17 @@ import { EmojiPicker } from "./AppControls";
 // `notePreview` já vem renderizado (o markdown é sanitizado no `App`, que é quem
 // conhece o conversor de links).
 
-const BORDER_SWATCHES = [
-  "#6366f1",
-  "#22d3ee",
-  "#34d399",
-  "#f472b6",
-  "#fb923c",
-  "#f87171",
-  "#a78bfa",
-  "#facc15",
-  "#94a3b8",
-];
+// Uma paleta, três destinos. Antes havia uma paleta só para o ícone e outra só
+// para a borda; a cor do ícone também pintava as conexões, o que confundia em
+// nós sem ícone (mudava "a cor do ícone" e só a linha mudava). Agora o destino
+// escolhe o que a paleta edita, e a linha ganhou cor própria opcional.
+const COLOR_TARGETS = [
+  { id: "icon", label: "Ícone" },
+  { id: "line", label: "Linha" },
+  { id: "border", label: "Borda" },
+] as const;
+
+type ColorTarget = (typeof COLOR_TARGETS)[number]["id"];
 
 export interface InspectorProps {
   node: MNode;
@@ -61,6 +62,10 @@ export function Inspector({
   const attachments = node.attachments ?? [];
   const checklist = node.checklist ?? [];
   const scale = node.scale ?? 1;
+  const [colorTarget, setColorTarget] = useState<ColorTarget>("icon");
+  const lineColor = typeof node.lineColor === "string" && HEX_COLOR.test(node.lineColor) ? node.lineColor : undefined;
+  const toneHex = TONE_HEX[node.tone] ?? "";
+  const lineHex = lineColor ?? (HEX_COLOR.test(toneHex) ? toneHex : "");
 
   const change = (patch: Partial<MNode>) => {
     onUndo();
@@ -226,35 +231,104 @@ export function Inspector({
       </div>
 
       <div>
-        <label className="text-xs text-slate-500 block mb-2">Cor da borda</label>
-        <div className="flex items-center gap-2">
-          <input
-            type="color"
-            value={node.borderColor || "#6366f1"}
-            onChange={(event) => change({ borderColor: event.target.value })}
-            className="h-8 w-12 cursor-pointer rounded-lg border-0 bg-transparent p-0"
-          />
-          <div className="flex gap-1 flex-wrap flex-1">
-            {BORDER_SWATCHES.map((color) => (
+        <label className="text-xs text-slate-500 block mb-2">Cor do nó</label>
+        <div className="grid grid-cols-3 gap-1.5 mb-2" role="group" aria-label="Onde aplicar a cor">
+          {COLOR_TARGETS.map((target) => (
+            <button
+              key={target.id}
+              type="button"
+              onClick={() => setColorTarget(target.id)}
+              aria-pressed={colorTarget === target.id}
+              className={`rounded-lg border px-2 py-1.5 text-xs transition ${colorTarget === target.id ? "border-indigo-400 bg-indigo-500/15 text-indigo-200" : card}`}
+            >
+              {target.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-6 gap-1">
+          {(colorTarget === "icon" ? TONE_HEX : TONE_HEX.slice(0, -1)).map((hex, index) => {
+            const isTransparent = hex === "transparent";
+            const isSelected =
+              colorTarget === "icon"
+                ? node.tone === index
+                : colorTarget === "line"
+                  ? lineHex === hex
+                  : node.borderColor === hex;
+            return (
               <button
-                key={color}
+                key={hex || index}
                 type="button"
-                onClick={() => change({ borderColor: color })}
-                className={`w-6 h-6 rounded-lg transition-transform hover:scale-110 ${node.borderColor === color ? "ring-2 ring-white ring-offset-1 ring-offset-slate-900 scale-110" : ""}`}
-                style={{ backgroundColor: color }}
-                aria-label={`Borda ${color}`}
-              />
-            ))}
+                title={isTransparent ? "Transparente" : hex}
+                onClick={() => {
+                  if (colorTarget === "icon") change({ tone: index });
+                  else if (colorTarget === "line") change({ lineColor: hex });
+                  else change({ borderColor: hex });
+                }}
+                className={`relative w-full aspect-square rounded-xl transition-transform ${isSelected ? "ring-2 ring-indigo-400 ring-offset-2 scale-105" : "hover:scale-105"} ${isDark ? "ring-offset-slate-900" : "ring-offset-white"}`}
+                style={isTransparent ? {} : { backgroundColor: hex }}
+                aria-label={isTransparent ? "Tom transparente" : `Tom ${hex}`}
+              >
+                {isTransparent && (
+                  <span
+                    className={`absolute inset-0 rounded-xl overflow-hidden flex items-center justify-center border-2 ${isDark ? "border-white/20 bg-white/5" : "border-black/15 bg-black/4"}`}
+                  >
+                    <svg width="100%" height="100%" className="absolute inset-0 opacity-30">
+                      <line x1="0" y1="100%" x2="100%" y2="0" stroke={isDark ? "#fff" : "#000"} strokeWidth="1.5" />
+                    </svg>
+                    <span className="text-base relative z-10">🚫</span>
+                  </span>
+                )}
+                {isSelected && !isTransparent && (
+                  <span className="absolute inset-0 flex items-center justify-center text-white text-xs font-bold drop-shadow">
+                    ✓
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {colorTarget === "icon" ? (
+          <p className={`text-[11px] mt-1.5 ${isDark ? "text-slate-600" : "text-slate-400"}`}>
+            {node.icon
+              ? "Fundo do ícone. A linha acompanha, salvo cor de linha própria."
+              : "Sem ícone, esta cor aparece nas conexões."}{" "}
+            Transparente destaca o emoji sem fundo.
+          </p>
+        ) : (
+          <div className="mt-2 flex items-center gap-2">
+            <input
+              type="color"
+              value={colorTarget === "line" ? lineHex || "#6366f1" : node.borderColor || "#6366f1"}
+              onFocus={onUndo}
+              onChange={(event) =>
+                onPatch(
+                  colorTarget === "line" ? { lineColor: event.target.value } : { borderColor: event.target.value },
+                )
+              }
+              aria-label={colorTarget === "line" ? "Cor personalizada da linha" : "Cor personalizada da borda"}
+              className="h-7 w-9 shrink-0 cursor-pointer rounded-lg border-0 bg-transparent p-0"
+            />
+            <p className={`text-[11px] flex-1 ${isDark ? "text-slate-600" : "text-slate-400"}`}>
+              {colorTarget === "line"
+                ? lineColor
+                  ? "Cor própria das conexões que saem deste nó."
+                  : "As conexões seguem o ícone até você escolher uma cor própria."
+                : "Só a borda do cartão."}
+            </p>
             <button
               type="button"
-              onClick={() => change({ borderColor: undefined })}
-              className={`w-6 h-6 rounded-lg border text-[9px] flex items-center justify-center transition ${isDark ? "border-white/20 text-slate-400 hover:bg-white/10" : "border-black/20 text-slate-500 hover:bg-slate-100"} ${!node.borderColor ? "ring-2 ring-white/40" : ""}`}
-              title="Padrão"
+              onClick={() => change(colorTarget === "line" ? { lineColor: undefined } : { borderColor: undefined })}
+              disabled={colorTarget === "line" ? !lineColor : !node.borderColor}
+              aria-label="Voltar ao padrão"
+              title="Voltar ao padrão"
+              className={`rounded-lg border w-6 h-6 text-[10px] flex items-center justify-center disabled:opacity-30 ${card}`}
             >
               ↺
             </button>
           </div>
-        </div>
+        )}
       </div>
 
       <div>
@@ -303,44 +377,6 @@ export function Inspector({
             </button>
           </div>
         </div>
-
-        <label className="text-xs text-slate-500 block mb-2">Cor do ícone</label>
-        <div className="grid grid-cols-6 gap-1">
-          {TONE_HEX.map((hex, index) => {
-            const isTransparent = hex === "transparent";
-            const isSelected = node.tone === index;
-            return (
-              <button
-                key={index}
-                type="button"
-                title={isTransparent ? "Transparente" : hex}
-                onClick={() => change({ tone: index })}
-                className={`relative w-full aspect-square rounded-xl transition-transform ${isSelected ? "ring-2 ring-indigo-400 ring-offset-2 scale-105" : "hover:scale-105"} ${isDark ? "ring-offset-slate-900" : "ring-offset-white"}`}
-                style={isTransparent ? {} : { backgroundColor: hex }}
-                aria-label={isTransparent ? "Tom transparente" : `Tom ${hex}`}
-              >
-                {isTransparent && (
-                  <span
-                    className={`absolute inset-0 rounded-xl overflow-hidden flex items-center justify-center border-2 ${isDark ? "border-white/20 bg-white/5" : "border-black/15 bg-black/4"}`}
-                  >
-                    <svg width="100%" height="100%" className="absolute inset-0 opacity-30">
-                      <line x1="0" y1="100%" x2="100%" y2="0" stroke={isDark ? "#fff" : "#000"} strokeWidth="1.5" />
-                    </svg>
-                    <span className="text-base relative z-10">🚫</span>
-                  </span>
-                )}
-                {isSelected && !isTransparent && (
-                  <span className="absolute inset-0 flex items-center justify-center text-white text-xs font-bold drop-shadow">
-                    ✓
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-        <p className={`text-[11px] mt-1.5 ${isDark ? "text-slate-600" : "text-slate-400"}`}>
-          Transparente destaca o emoji sem fundo colorido
-        </p>
       </div>
 
       <div className="mt-auto space-y-2 pt-4">

@@ -46,14 +46,16 @@ export function Sidebar({ isDark, maps, activeMapId, onSelect, onDelete, onNewMa
         </button>
       </div>
 
-      {/* Meus mapas */}
-      <div className="px-4 mt-5 flex-1 min-h-0">
+      {/* Meus mapas: a lista ocupa a altura que sobra até os atalhos. Antes ela
+          tinha `max-h-44` e, com poucos mapas, sobrava um vão morto embaixo; com
+          muitos, a rolagem começava cedo demais. */}
+      <div className="px-4 mt-5 flex-1 min-h-0 flex flex-col">
         <p
           className={`text-[11px] font-semibold uppercase tracking-widest mb-2 ${isDark ? "text-slate-500" : "text-slate-400"}`}
         >
           Meus mapas ({maps.length})
         </p>
-        <div className="space-y-0.5 max-h-44 overflow-y-auto pr-1 custom-scroll">
+        <div className="space-y-0.5 flex-1 min-h-0 overflow-y-auto pr-1 custom-scroll">
           {maps.map((entry) => (
             <div
               key={entry.id}

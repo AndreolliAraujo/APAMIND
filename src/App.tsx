@@ -24,7 +24,7 @@ import {
 import { collectBrokenMapLinks, countMapReferences, normalizeReferenceKey } from "./core/references";
 import { edgePath } from "./core/geometry";
 import { edgeAnchors, nodeBox } from "./core/nodeMetrics";
-import { TONES, TONE_HEX, iconBg } from "./ui/theme";
+import { TONES, branchStroke, iconBg } from "./ui/theme";
 import { createMap } from "./core/templates";
 import { indentOutlineNode, insertOutlineSibling, moveOutlineNode, outdentOutlineNode } from "./core/outline";
 import { PRESETS, presetById, presetDecoration, presetEdgePath, timelineAxisY } from "./core/presets";
@@ -165,17 +165,6 @@ const SHORTCUTS: { keys: string; action: string }[] = [
   { keys: "Ctrl+Shift+B", action: "Abrir a biblioteca de mapas" },
   { keys: "F", action: "Ajustar o mapa à tela" },
 ];
-
-// Cor da conexão pelo ramo: usa o tom do nó de origem. O sentinel de "sem cor"
-// (índice 16, transparente) mantém a cor padrão da interface.
-function branchStroke(tone: number, isDark: boolean, hover: boolean): string {
-  const hex = TONE_HEX[tone];
-  if (!hex || hex === "transparent") {
-    if (hover) return isDark ? "rgba(165,180,252,0.85)" : "rgba(79,70,229,0.75)";
-    return isDark ? "rgba(165,180,252,0.4)" : "rgba(79,70,229,0.3)";
-  }
-  return hexToRgba(hex, hover ? 0.95 : isDark ? 0.6 : 0.5);
-}
 
 // ── Markdown renderer (simple) ─────────────────────────────────────
 
@@ -2239,7 +2228,7 @@ export default function App() {
 
   return (
     <main
-      className={`min-h-screen overflow-hidden font-sans transition-colors duration-300 ${bg}`}
+      className={`h-screen overflow-hidden font-sans transition-colors duration-300 ${bg}`}
       style={{
         backgroundColor: minimal ? MINIMAL_THEME.background : isDark ? background.baseDark : background.baseLight,
       }}
@@ -2275,7 +2264,7 @@ export default function App() {
         </div>
       )}
 
-      <div className="relative flex min-h-screen">
+      <div className="relative flex h-full min-h-0">
         {/* ─── SIDEBAR ──────────────────────────────── */}
         {sidebarOpen && !focusMode && (
           <Sidebar
@@ -2303,7 +2292,7 @@ export default function App() {
         )}
 
         {/* ─── MAIN AREA ────────────────────────────── */}
-        <section className="flex-1 flex flex-col min-w-0">
+        <section className="flex-1 flex flex-col min-w-0 min-h-0">
           {/* Toolbar (componente AppHeader) */}
           {!focusMode && (
             <AppHeader
@@ -2495,7 +2484,7 @@ export default function App() {
                         <path
                           d={d}
                           fill="none"
-                          stroke={minimal ? (hi ? edgeHi : edgeClr) : branchStroke(s.tone, isDark, hi)}
+                          stroke={minimal ? (hi ? edgeHi : edgeClr) : branchStroke(s, isDark, hi)}
                           strokeWidth={hi ? 3 : 2}
                           strokeLinecap="round"
                           strokeDasharray={dash}

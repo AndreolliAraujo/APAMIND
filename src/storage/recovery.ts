@@ -76,6 +76,7 @@ export function migrateWorkspace(ws: Workspace): Workspace {
         tone: typeof n.tone === "number" ? n.tone : 0,
         scale: typeof n.scale === "number" ? n.scale : undefined,
         borderColor: typeof n.borderColor === "string" ? n.borderColor : undefined,
+        lineColor: typeof n.lineColor === "string" ? n.lineColor : undefined,
         x: Number.isFinite(n.x) ? n.x : 0,
         y: Number.isFinite(n.y) ? n.y : 0,
       })),
