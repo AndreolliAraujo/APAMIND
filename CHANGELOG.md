@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.9.8 — 2026-12-13
+
+Ajuste de interface a partir do teste da 0.9.7: o cabeçalho tinha dois controles para a mesma ação.
+
+### Cabeçalho
+
+- **Um controle só para o menu lateral**: o botão `Painel` / `Ocultar` do canto direito saiu. Ele
+  repetia exatamente o que o botão de três linhas já fazia e, com o Inspetor aberto, aparecia cortado
+  pela borda da janela.
+- **Botão de três linhas destacado**: passou a usar o ícone `menu` (no lugar do glifo `☰`), veste a
+  cor da marca e fica mais forte quando o painel está aberto. Ganhou `aria-pressed` e um `title` que
+  diz o que vai acontecer; o rótulo acessível continua "Alternar barra lateral".
+- Nada de estado mudou: o menu continua abrindo e fechando por `sidebarOpen`, e o espaço que o botão
+  removido ocupava ficou livre no cabeçalho.
+
+### Verificação
+
+- Dois testes novos no `AppHeader` (um único controle, estado pressionado e ausência do botão
+  `Painel`); 391 testes em 40 arquivos.
+- No Edge headless a 1440 × 900, com a barra lateral aberta e fechada, em tema claro e escuro: um só
+  botão com o rótulo "Alternar barra lateral", `aria-pressed` acompanhando o estado, nenhum botão
+  `Painel`/`Ocultar` e nenhuma rolagem vertical da janela.
+
 ## 0.9.7 — 2026-12-13
 
 Polimento a partir do teste da 0.9.6: cores do nó em uma paleta só (ícone, linha e borda),

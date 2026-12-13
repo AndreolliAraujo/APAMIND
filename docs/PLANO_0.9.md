@@ -383,3 +383,29 @@ espaço em disco e limpeza de órfãos. Só entra se o uso real mostrar necessid
 - Próxima: validar o teste da 0.9.7 instalada. A 0.10.0 (anexos gerenciados) segue condicional ao uso
   real; qualquer pacote novo nasce de `main`, não de branch empilhada.
 
+## 0.9.8 — registros de execução
+
+- **2026-12-13** — tag `rollback/pre-0.9.8` criada em `c4a8651`; branch `feat/0.9.8` aberta direto de
+  `main` (a série 0.9 já estava mesclada, então não houve empilhamento).
+- **Origem**: teste do usuário na 0.9.7. O botão `Painel`/`Ocultar` do canto direito repetia a função do
+  botão de três linhas e aparecia cortado pela borda quando o Inspetor abria. Pedido: remover o botão e
+  destacar o de três linhas.
+- **Ajuste**: o `AppHeader` perdeu o botão com rótulo `Painel`/`Ocultar` (e o par de chevrons que só ele
+  usava). O botão de menu passou a usar o ícone `menu`, ganhou `aria-pressed` e o `title`
+  "Recolher/Mostrar menu lateral", e veste a cor da marca — mais forte com o painel aberto. O estado
+  (`sidebarOpen`), os atalhos e o layout não mudaram; o espaço do botão removido ficou livre.
+- **Testes**: 391 em 40 arquivos (2 novos: um único controle com `aria-pressed`, e ausência de
+  `Painel`/`Ocultar` no cabeçalho).
+- **Verificação**: Edge headless 1440 × 900 (`.tmp/check-098.mjs` e `.tmp/crop-098.mjs`): um só botão
+  "Alternar barra lateral", `aria-pressed` acompanhando o estado, nenhum botão `Painel`/`Ocultar`,
+  janela sem rolagem (900 = 900), cabeçalho de 56 px com a barra fechada e destaque legível nos dois
+  temas.
+- **Instalador** (não assinado): `src-tauri/target/release/bundle/nsis/APAMIND_0.9.8_x64-setup.exe`,
+  2.525.890 bytes, SHA-256 `48C070553D7D6EA1375E059BED35EFF6D836F5C2946963495B12F0DE54B6904A`.
+- **Housekeeping**: as branches remotas já contidas em `main` (0.9.0 → 0.9.7, `fix/*`, `docs/*`) foram
+  apagadas depois do merge, mantendo `main` e as tags `rollback/pre-*`. A 0.9.8 ganhou a primeira Release
+  publicada desde a v0.7.4, com o instalador anexado e o SHA-256 nas notas.
+- Próxima: o teste da 0.9.8 instalada e, depois, a decisão sobre a 0.10.0 (anexos gerenciados), que segue
+  condicional ao uso real.
+
+

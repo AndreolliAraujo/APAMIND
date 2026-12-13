@@ -143,6 +143,28 @@ describe("componente AppHeader", () => {
     expect(handlers.onCloseSearch).toHaveBeenCalled();
   });
 
+  it("usa um unico controle para o menu lateral, com estado pressionado", () => {
+    const handlers = setup({ sidebarOpen: true });
+    const toggles = screen.getAllByRole("button", { name: "Alternar barra lateral" });
+
+    expect(toggles).toHaveLength(1);
+    expect(toggles[0].getAttribute("aria-pressed")).toBe("true");
+    expect(toggles[0].getAttribute("title")).toBe("Recolher menu lateral");
+
+    fireEvent.click(toggles[0]);
+    expect(handlers.onToggleSidebar).toHaveBeenCalledTimes(1);
+  });
+
+  it("nao repete o menu em um botao Painel no canto direito", () => {
+    setup();
+
+    expect(screen.queryByRole("button", { name: "Painel" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Ocultar" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Alternar barra lateral" }).getAttribute("title")).toBe(
+      "Mostrar menu lateral",
+    );
+  });
+
   it("devolve as acoes do grupo da direita", () => {
     const handlers = setup({ canUndo: true, canRedo: true, hasSelection: true });
     fireEvent.click(screen.getByRole("button", { name: "Biblioteca" }));
