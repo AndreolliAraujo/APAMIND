@@ -378,7 +378,8 @@ espaço em disco e limpeza de órfãos. Só entra se o uso real mostrar necessid
   `B53E7D89E3010EAC5CA241D87535DAC7A2A00F6DFA660B5A551A0627DC6A0239`.
 - **PR #7**: a pilha inteira (0.9.0 → 0.9.7) foi consolidada em um único PR, já que as branches
   anteriores nunca chegaram a abrir PR — `https://github.com/AndreolliAraujo/APAMIND/pull/7`.
-- Próxima: revisar o CI do PR #7 e mesclar em `main`; depois validar o teste da 0.9.7. A dívida
-  principal passa a ser manter a `main` em dia. A 0.10.0 (anexos gerenciados) segue condicional ao
-  uso real.
+  O CI do PR ficou verde depois de duas correções de dependências (ver acima) e o PR foi **mesclado
+  em 2026-12-13** no merge commit `0194f9e`; o push em `main` rodou o CI de novo e passou.
+- Próxima: validar o teste da 0.9.7 instalada. A 0.10.0 (anexos gerenciados) segue condicional ao uso
+  real; qualquer pacote novo nasce de `main`, não de branch empilhada.
 
