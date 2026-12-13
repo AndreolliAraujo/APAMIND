@@ -114,6 +114,17 @@ export function AppHeader({
   const panel = panelClass(isDark);
   const btn = buttonClass(isDark);
   const inp = fieldClass(isDark);
+  // Único controle do menu lateral desde a 0.9.8: o antigo botão "Painel"
+  // repetia a função e ficava cortado na borda direita. Sem ele, o botão de
+  // três linhas precisa se anunciar, então usa a cor da marca — mais forte
+  // quando o painel está aberto.
+  const menuButtonClass = isDark
+    ? sidebarOpen
+      ? "border-indigo-400 bg-indigo-500/25 text-indigo-100 shadow shadow-indigo-500/20"
+      : "border-indigo-400/40 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/25"
+    : sidebarOpen
+      ? "border-indigo-300 bg-indigo-100 text-indigo-700 shadow-sm"
+      : "border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100";
 
   return (
     <header
@@ -123,11 +134,12 @@ export function AppHeader({
       <div className="flex items-center gap-2 min-w-0">
         <button
           onClick={onToggleSidebar}
-          className={`hidden lg:block rounded-xl border px-2 py-1.5 text-xs ${btn}`}
-          title="Recolher menu"
+          aria-pressed={sidebarOpen}
+          className={`hidden lg:flex items-center justify-center rounded-xl border px-2.5 py-1.5 text-xs transition ${menuButtonClass}`}
+          title={sidebarOpen ? "Recolher menu lateral" : "Mostrar menu lateral"}
           aria-label="Alternar barra lateral"
         >
-          ☰
+          <Icon name="menu" size={16} />
         </button>
         <button onClick={onNewMap} className={`lg:hidden rounded-xl border px-3 py-1.5 text-xs ${btn}`}>
           + Novo
@@ -411,15 +423,6 @@ export function AppHeader({
           aria-label="Atalhos de teclado"
         >
           <Icon name="keyboard" />
-        </button>
-        <button
-          onClick={onToggleSidebar}
-          className={`hidden lg:flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs ${btn}`}
-          title="Ocultar/mostrar painel"
-          aria-label="Alternar barra lateral"
-        >
-          <Icon name={sidebarOpen ? "chevronLeft" : "chevronRight"} size={14} />
-          {sidebarOpen ? "Ocultar" : "Painel"}
         </button>
         <button
           onClick={onTheme}
