@@ -37,6 +37,14 @@ exatamente como antes; nenhuma permissão Tauri foi ampliada e nenhuma dependên
   janela de 808 px) e empurrava o rodapé da barra lateral para fora da tela; agora cabeçalho, canvas
   e painéis dividem a altura e cada painel rola por dentro.
 
+### Dependências e CI
+
+- `dompurify` 3.4.17 → 3.5.1: correção de segurança das duas advisories de `SAFE_FOR_TEMPLATES`
+  que o `npm audit --omit=dev` do CI passou a acusar. Nenhuma dependência nova.
+- O lockfile tinha uma entrada aninhada de `rrweb-cssom` com versão 0.9.0 apontando para o tarball
+  0.8.0; o `npm ci` do runner recusava o arquivo inteiro. A versão agora bate com o `resolved` e com
+  o `^0.8.0` de `cssstyle`.
+
 ### Verificação
 
 - 389 testes verdes em 40 arquivos: 14 novos (3 da cor de conexão, 4 do `lineColor` na migração,
@@ -46,7 +54,7 @@ exatamente como antes; nenhuma permissão Tauri foi ampliada e nenhuma dependên
   depois de recarregar as duas cores continuaram. A lista com 12 mapas mediu 624 px sem rolagem e o
   documento ficou em 808 px (a altura da janela) com o Inspetor aberto. Nó sem ícone com
   deslocamento horizontal zero do texto e círculo com o bloco centralizado.
-- Bundle: 454,52 kB (gzip 141,09 kB).
+- Bundle: 456,10 kB (gzip 141,84 kB).
 
 ## 0.9.6 — 2026-12-12
 

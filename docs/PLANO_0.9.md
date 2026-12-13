@@ -363,16 +363,22 @@ espaço em disco e limpeza de órfãos. Só entra se o uso real mostrar necessid
   barra lateral saía da tela. A verificação passou a medir `documentElement.scrollHeight ==
   innerHeight` (808) e `Inspector.clientHeight` 808 com `scrollHeight` 1.206.
 - **Verificação**: 389 testes verdes em 40 arquivos (14 novos: 3 de `branchStroke`, 4 de `lineColor`
-  na migração/importação/integridade, 5 do `NodeView` e 2 do Inspetor). Bundle: 454,52 kB (gzip
-  141,09 kB). Edge headless 1440 × 900 (`.tmp/check-097.mjs`): alvos pressionados corretamente,
+  na migração/importação/integridade, 5 do `NodeView` e 2 do Inspetor). Bundle: 456,10 kB (gzip
+  141,84 kB). Edge headless 1440 × 900 (`.tmp/check-097.mjs`): alvos pressionados corretamente,
   17 tons no ícone e 16 em linha/borda, linha laranja só nas conexões (ícone verde preservado),
   borda vermelha, as duas cores persistindo após recarregar, lista de 12 mapas com 624 px sem rolagem
   e atalhos visíveis, altura da janela respeitada e deslocamento horizontal zero nos nós sem ícone.
-- **Instalador da 0.9.7** (não assinado): `src-tauri/target/release/bundle/nsis/APAMIND_0.9.7_x64-setup.exe`,
-  2.527.705 bytes, SHA-256 `DC5D57287778845B4126F445928D8D3237FC81CC3F9F456A3F1FA576E08E1E88`.
-- Branch `feat/0.9.7` publicada (empilhada na `feat/0.9.6`); PR a abrir em
-  `https://github.com/AndreolliAraujo/APAMIND/pull/new/feat/0.9.7`.
-- Próxima: validar o teste da 0.9.7; a dívida principal continua sendo **mergear a pilha de PRs
-  0.9.0 → 0.9.7 em `main`** (não há `gh` nesta máquina e a `main` é protegida). A 0.10.0 (anexos
-  gerenciados) segue condicional ao uso real.
+- **Dependências/CI**: `dompurify` 3.4.17 → 3.5.1 (duas advisories de `SAFE_FOR_TEMPLATES` que o
+  `npm audit --omit=dev` passou a acusar; zero dependências novas). O lockfile também foi corrigido:
+  a entrada aninhada `cssstyle/node_modules/rrweb-cssom` dizia 0.9.0 apontando para o tarball 0.8.0,
+  e o `npm ci` do runner recusava o arquivo inteiro — o problema existia desde antes e só apareceu
+  quando o primeiro PR da série finalmente rodou o CI de verdade.
+- **Instalador da 0.9.7** (não assinado, regerado após o ajuste de dependências):
+  `src-tauri/target/release/bundle/nsis/APAMIND_0.9.7_x64-setup.exe`, 2.524.240 bytes, SHA-256
+  `B53E7D89E3010EAC5CA241D87535DAC7A2A00F6DFA660B5A551A0627DC6A0239`.
+- **PR #7**: a pilha inteira (0.9.0 → 0.9.7) foi consolidada em um único PR, já que as branches
+  anteriores nunca chegaram a abrir PR — `https://github.com/AndreolliAraujo/APAMIND/pull/7`.
+- Próxima: revisar o CI do PR #7 e mesclar em `main`; depois validar o teste da 0.9.7. A dívida
+  principal passa a ser manter a `main` em dia. A 0.10.0 (anexos gerenciados) segue condicional ao
+  uso real.
 
