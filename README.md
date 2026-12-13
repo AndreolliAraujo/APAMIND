@@ -185,7 +185,8 @@ arquivos referenciados não são incluídos no backup.
 - As exportações usam o "salvar como" do sistema no desktop e caem no download do navegador quando
   ele não existe.
 - O PDF sai pela impressão do sistema: o mapa é reduzido para uma página A4 deitada e o "Salvar como
-  PDF" é escolhido no diálogo (o app não grava o PDF sozinho).
+  PDF" é escolhido no diálogo (o app não grava o PDF sozinho). Funciona no Windows/WebView2; em
+  macOS/Linux o `window.print()` do WebKit pode não abrir diálogo.
 - A impressão e a apresentação valem conferir manualmente no desktop.
 - Testes manuais pendentes em desktop: links e anexos de ponta a ponta e instalador em máquina limpa.
 - `withGlobalTauri` segue habilitado conscientemente (necessário ao fluxo de fechamento); migrar para

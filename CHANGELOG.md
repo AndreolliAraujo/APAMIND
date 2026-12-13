@@ -44,6 +44,9 @@ nenhuma mudança no formato do workspace — os mapas antigos abrem e salvam exa
   A4 deitada**, com título e o conteúdo do cartão (nota, dois itens do checklist e contagem de
   anexos). O modelo Minimalista imprime com o fundo e as medidas dele.
 - Mapa vazio avisa em vez de imprimir uma folha em branco.
+- Limite conhecido: o diálogo de impressão é o do WebView2 (Windows). Em macOS/Linux o
+  `window.print()` do WebKit pode não abrir diálogo — o PDF está garantido no alvo Windows desta
+  entrega.
 
 ### Verificação
 
