@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.9.7 — 2026-12-13
+
+Polimento a partir do teste da 0.9.6: cores do nó em uma paleta só (ícone, linha e borda),
+alinhamento dos nós sem ícone, lista de mapas com a altura disponível e a tela presa à janela, com
+os painéis rolando por dentro. Os campos novos são opcionais e mapas antigos abrem e salvam
+exatamente como antes; nenhuma permissão Tauri foi ampliada e nenhuma dependência entrou.
+
+### Cores do nó
+
+- **Uma paleta, três alvos**: o Inspetor ganhou o seletor **Ícone / Linha / Borda**, e a mesma
+  paleta edita o alvo escolhido. Antes havia uma paleta só para o ícone e outra só para a borda.
+- **Cor própria da linha**: `node.lineColor` opcional. Sem ele, as conexões continuam seguindo o tom
+  do ícone (comportamento anterior); com ele, o ícone e a borda não mudam. É o caso que confundia
+  nos nós sem ícone, em que "cor do ícone" só alterava a conexão.
+- O alvo **Borda** mantém o seletor nativo de cor; **Linha** ganhou o mesmo seletor. O botão `↺`
+  volta a linha a seguir o ícone e a borda ao padrão. A migração, a importação e o validador de
+  integridade conhecem o campo novo; mapas sem ele não ganham a chave.
+- A cor de linha vale para o canvas. As exportações SVG, PNG, HTML e impressão continuam com as
+  conexões neutras, como já acontecia com o tom — o formato exportado não mudou.
+
+### Alinhamento dos nós
+
+- Nós **sem ícone** passam a centralizar o conteúdo no cartão. Antes o título começava na borda
+  esquerda e, com a largura mínima fixa, sobrava um vão à direita que parecia desalinhamento.
+- No **círculo**, o bloco inteiro (ícone, título, nota e chip de anexo) é centralizado na vertical.
+  Antes o texto ocupava a altura toda e ficava colado no topo; o chip de anexo também fica centrado.
+- Cartões **com ícone** continuam com o ícone à esquerda e o texto ao lado, sem mudança.
+
+### Barra lateral e altura da janela
+
+- A lista de mapas perdeu o `max-h-44`: ocupa a altura que sobra até o botão de atalhos. Com 12
+  mapas, todos aparecem sem rolagem; com mais, a rolagem fica na lista.
+- A tela passou a ter a **altura da janela**. Abrir o Inspetor esticava o documento (1.208 px numa
+  janela de 808 px) e empurrava o rodapé da barra lateral para fora da tela; agora cabeçalho, canvas
+  e painéis dividem a altura e cada painel rola por dentro.
+
+### Verificação
+
+- 389 testes verdes em 40 arquivos: 14 novos (3 da cor de conexão, 4 do `lineColor` na migração,
+  importação e integridade, 5 do alinhamento no `NodeView` e 2 do Inspetor), além dos 375 anteriores.
+- Edge headless em 1440 × 900: a paleta mostra 17 tons no alvo Ícone e 16 em Linha/Borda; trocar a
+  linha para laranja manteve o ícone verde e salvou `lineColor`; a borda vermelha ficou só na borda;
+  depois de recarregar as duas cores continuaram. A lista com 12 mapas mediu 624 px sem rolagem e o
+  documento ficou em 808 px (a altura da janela) com o Inspetor aberto. Nó sem ícone com
+  deslocamento horizontal zero do texto e círculo com o bloco centralizado.
+- Bundle: 454,52 kB (gzip 141,09 kB).
+
 ## 0.9.6 — 2026-12-12
 
 Biblioteca de mapas: favoritos, pastas simples, miniaturas, grade/lista e busca global por título,

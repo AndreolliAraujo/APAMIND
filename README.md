@@ -1,4 +1,4 @@
-# ApaMind 0.9.6
+# ApaMind 0.9.7
 
 Editor local de mapas mentais para Windows, macOS e Linux. O workspace fica no armazenamento
 local do aplicativo; links HTTP(S) abrem no navegador padrão e anexos locais são abertos pelo
@@ -51,7 +51,8 @@ npm.cmd run ci        # typecheck + lint + format + test + build
 
 A suíte cobre persistência/recuperação, segurança de anexos, importação/exportação, operações de
 mapa, referências entre mapas, o núcleo da biblioteca (busca, filtros, ordenação) e testes de
-componente dos fluxos principais (atalhos, outline, impressão, biblioteca, barra superior). O CI
+componente dos fluxos principais (atalhos, outline, impressão, biblioteca, barra superior, inspetor e
+cores do nó). O CI
 (`.github/workflows/ci.yml`) repete esses portões em push e pull request, e ainda roda
 `npm audit --omit=dev`. O build desktop roda sob demanda em `.github/workflows/desktop.yml`
 (`cargo check` no Windows).
@@ -86,7 +87,7 @@ neste ambiente o esbuild falha ao remover temporários na pasta padrão do Windo
 desktop, o instalador sai em `src-tauri\target\release\bundle\nsis\`. O primeiro build Rust pode
 levar vários minutos.
 
-A configuração do app está em `src-tauri/tauri.conf.json`: nome `APAMIND`, versão `0.9.6`,
+A configuração do app está em `src-tauri/tauri.conf.json`: nome `APAMIND`, versão `0.9.7`,
 identificador `com.apamind.desktop`. O direcionamento do bundle Windows fica em
 `src-tauri/tauri.windows.conf.json` (somente `nsis`, com `installMode: currentUser`), usando a
 configuração por plataforma do Tauri. Os instaladores são artefatos locais; este repositório não
@@ -136,6 +137,7 @@ src/
 ## Funcionalidades
 
 - Mapas, nós, conexões, templates, layouts, desfazer/refazer, notas, Markdown e checklists.
+- Cores do nó em uma única paleta no Inspetor: ícone, cor própria das conexões (linha) e borda.
 - Edição por teclado: `Tab` cria filho, `Enter` cria irmão, `Shift+Tab` vai ao pai, `F2` renomeia,
   `Esc` cancela; barra flutuante de ações no nó selecionado e painel de atalhos em `Ctrl+/`.
 - Links HTTP(S), anexos e referências a outros mapas. Anexar não exige digitar caminho: o seletor do

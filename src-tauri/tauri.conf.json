@@ -1,6 +1,6 @@
 {
   "productName": "APAMIND",
-  "version": "0.9.6",
+  "version": "0.9.7",
   "identifier": "com.apamind.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",

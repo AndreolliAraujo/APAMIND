@@ -337,3 +337,41 @@ espaço em disco e limpeza de órfãos. Só entra se o uso real mostrar necessid
   apresentação mostrar necessidade; caso contrário, a série 0.9 fecha na 0.9.6 e o próximo passo é
   validar os instaladores e abrir/mergear a pilha de PRs.
 
+## 0.9.7 — registros de execução
+
+- **2026-12-13** — tag `rollback/pre-0.9.7` criada em `750b527`; branch `feat/0.9.7` (empilhada na
+  0.9.6), com um commit de código (`c084f86`) e o de release.
+- **Origem**: teste do usuário na 0.9.6. Três pontos: (1) em nós sem ícone, mudar a "cor do ícone" só
+  alterava a conexão; (2) título de nós sem ícone não centralizado; (3) lista de mapas com
+  `max-h-44` e espaço sobrando. O usuário sugeriu uma paleta única com destinos (ícone, linha, borda).
+- **Cores**: `node.lineColor` opcional separa a cor da conexão do tom do ícone. `branchStroke` virou
+  função pura em `src/ui/theme.ts` (testada) e a ordem é cor própria → tom → cor padrão, com o tom 16
+  (transparente) mantendo a cor padrão. A migração e a importação copiam o campo; a integridade
+  acusa tipo inválido (`bad-node-line-color`). O Inspetor tem **uma paleta e três alvos** — Ícone
+  (17 tons, com transparente), Linha e Borda (16 tons) — mais seletor nativo e `↺` para linha/borda.
+  A borda continua sendo um override; as três cores entram no desfazer pelo snapshot normal do nó.
+- **Decisão**: a cor de linha vale só para o canvas; SVG, PNG, HTML e impressão já saíam com conexões
+  neutras e continuam iguais, então o contrato de exportação não mudou. Não foi criado `iconColor`
+  separado: o ícone continua no tom (a paleta `TONE_HEX`), a novidade é a linha própria.
+- **Alinhamento**: nós sem ícone com `text-center` e chip de anexo centralizado; no círculo o bloco de
+  texto perdeu o `flex-1`, então o `justify-center` do container centraliza o grupo inteiro. Nó com
+  ícone continua com o ícone à esquerda e o texto ao lado.
+- **Barra lateral e altura**: lista sem `max-h-44` (`flex-1 min-h-0`); raiz do app em `h-screen` +
+  linha `h-full min-h-0` + `section min-h-0`. Achado na conferência: com o Inspetor aberto o
+  documento ia a 1.208 px numa janela de 808 px (o painel crescia em vez de rolar) e o rodapé da
+  barra lateral saía da tela. A verificação passou a medir `documentElement.scrollHeight ==
+  innerHeight` (808) e `Inspector.clientHeight` 808 com `scrollHeight` 1.206.
+- **Verificação**: 389 testes verdes em 40 arquivos (14 novos: 3 de `branchStroke`, 4 de `lineColor`
+  na migração/importação/integridade, 5 do `NodeView` e 2 do Inspetor). Bundle: 454,52 kB (gzip
+  141,09 kB). Edge headless 1440 × 900 (`.tmp/check-097.mjs`): alvos pressionados corretamente,
+  17 tons no ícone e 16 em linha/borda, linha laranja só nas conexões (ícone verde preservado),
+  borda vermelha, as duas cores persistindo após recarregar, lista de 12 mapas com 624 px sem rolagem
+  e atalhos visíveis, altura da janela respeitada e deslocamento horizontal zero nos nós sem ícone.
+- **Instalador da 0.9.7** (não assinado): `src-tauri/target/release/bundle/nsis/APAMIND_0.9.7_x64-setup.exe`,
+  2.527.705 bytes, SHA-256 `DC5D57287778845B4126F445928D8D3237FC81CC3F9F456A3F1FA576E08E1E88`.
+- Branch `feat/0.9.7` publicada (empilhada na `feat/0.9.6`); PR a abrir em
+  `https://github.com/AndreolliAraujo/APAMIND/pull/new/feat/0.9.7`.
+- Próxima: validar o teste da 0.9.7; a dívida principal continua sendo **mergear a pilha de PRs
+  0.9.0 → 0.9.7 em `main`** (não há `gh` nesta máquina e a `main` é protegida). A 0.10.0 (anexos
+  gerenciados) segue condicional ao uso real.
+
