@@ -73,6 +73,11 @@ describe("componente AppHeader", () => {
     expect(screen.getByTestId("zoom-level").textContent).toBe("100%");
   });
 
+  it("usa singular quando o mapa tem um no", () => {
+    setup({ nodeCount: 1 });
+    expect(screen.getByText(/Livre · 1 nó/)).toBeTruthy();
+  });
+
   it("avisa erro de gravacao e links quebrados", () => {
     setup({ saveStatus: "error", saveError: "disco cheio", brokenLinks: 2 });
 

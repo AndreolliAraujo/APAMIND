@@ -155,7 +155,7 @@ export function AppHeader({
             </h1>
           )}
           <p aria-live="polite" className="text-xs text-slate-500">
-            {templateLabel(template)} · {nodeCount} nós ·{" "}
+            {templateLabel(template)} · {nodeCount === 1 ? "1 nó" : `${nodeCount} nós`} ·{" "}
             <span
               className={
                 saveStatus === "error"

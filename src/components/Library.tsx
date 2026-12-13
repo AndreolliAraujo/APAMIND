@@ -124,7 +124,7 @@ function MapCard({
       } ${isDark ? "bg-white/[.03]" : "bg-white"}`}
     >
       <div
-        className={`${mode === "grid" ? "h-28 w-full" : "h-14 w-24 shrink-0"} relative overflow-hidden`}
+        className={`relative overflow-hidden ${mode === "grid" ? "h-28 w-full" : "m-1.5 h-14 w-24 shrink-0 rounded-lg border"} ${mode === "list" ? (isDark ? "border-white/10" : "border-black/10") : ""}`}
         style={{ backgroundColor: isDark ? "rgba(255,255,255,0.02)" : "rgba(15,23,42,0.04)" }}
       >
         <MapThumbnail map={map} isDark={isDark} />
@@ -139,7 +139,7 @@ function MapCard({
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-semibold">{map.title}</p>
           <p className={`truncate text-[11px] ${mutedClass(isDark)}`}>
-            {templateLabel(map.template)} · {map.nodes.length} nós
+            {templateLabel(map.template)} · {map.nodes.length === 1 ? "1 nó" : `${map.nodes.length} nós`}
           </p>
         </div>
         <div className={`flex items-center gap-1.5 ${mode === "grid" ? "mt-auto" : ""}`}>
