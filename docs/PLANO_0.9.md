@@ -340,7 +340,8 @@ espaço em disco e limpeza de órfãos. Só entra se o uso real mostrar necessid
 ## 0.9.7 — registros de execução
 
 - **2026-12-13** — tag `rollback/pre-0.9.7` criada em `750b527`; branch `feat/0.9.7` (empilhada na
-  0.9.6), com um commit de código (`c084f86`) e o de release.
+  0.9.6), com um commit de código (`c084f86`), o de release (`96a7804`) e dois ajustes de
+  documentação (`7eeef04`, `904e970`).
 - **Origem**: teste do usuário na 0.9.6. Três pontos: (1) em nós sem ícone, mudar a "cor do ícone" só
   alterava a conexão; (2) título de nós sem ícone não centralizado; (3) lista de mapas com
   `max-h-44` e espaço sobrando. O usuário sugeriu uma paleta única com destinos (ícone, linha, borda).
