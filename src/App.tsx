@@ -2129,7 +2129,7 @@ export default function App() {
           {!focusMode && (
             <header
               data-testid="app-header"
-              className={`relative z-20 flex h-14 items-center justify-between border-b px-3 md:px-5 gap-2 ${panel}`}
+              className={`relative z-20 flex min-h-14 flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 md:px-5 ${panel}`}
             >
               <div className="flex items-center gap-2 min-w-0">
                 <button
@@ -2209,8 +2209,18 @@ export default function App() {
                     </p>
                   )}
                 </div>
+                {/* Alternador Mapa / Estrutura (Ctrl+Shift+E). Um botão só: o
+                    rótulo diz para onde vai, e o cabeçalho não fica apertado. */}
+                <button
+                  onClick={() => changeView(view === "map" ? "outline" : "map")}
+                  className={`flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition ${btn} ${view === "outline" ? "border-indigo-400 bg-indigo-500/15 text-indigo-300" : ""}`}
+                  title={view === "map" ? "Ler e editar a estrutura (Ctrl+Shift+E)" : "Voltar ao mapa (Ctrl+Shift+E)"}
+                >
+                  <Icon name={view === "map" ? "list" : "map"} size={14} />
+                  {view === "map" ? "Estrutura" : "Mapa"}
+                </button>
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center justify-end gap-1.5">
                 <button
                   onClick={() => setFocusMode(true)}
                   className={`hidden sm:flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs ${btn}`}
@@ -2218,7 +2228,7 @@ export default function App() {
                   aria-label="Modo foco (Ctrl+.)"
                 >
                   <Icon name="focus" size={14} />
-                  Foco
+                  <span className="hidden 2xl:inline">Foco</span>
                 </button>
                 <button
                   onClick={openPresentation}
@@ -2228,31 +2238,7 @@ export default function App() {
                   aria-label="Apresentar"
                 >
                   <Icon name="play" size={14} />
-                  Apresentar
                 </button>
-                {/* Alternador Mapa / Estrutura (Ctrl+Shift+E) */}
-                <div
-                  role="group"
-                  aria-label="Modo de visualização"
-                  className={`flex items-center overflow-hidden rounded-lg border ${isDark ? "border-white/10" : "border-black/10"}`}
-                >
-                  <button
-                    onClick={() => changeView("map")}
-                    aria-pressed={view === "map"}
-                    title="Ver o mapa (Ctrl+Shift+E)"
-                    className={`px-2.5 py-1.5 text-xs transition ${view === "map" ? "bg-indigo-500/20 text-indigo-300" : isDark ? "text-slate-400 hover:bg-white/5" : "text-slate-500 hover:bg-black/5"}`}
-                  >
-                    Mapa
-                  </button>
-                  <button
-                    onClick={() => changeView("outline")}
-                    aria-pressed={view === "outline"}
-                    title="Ler e editar a estrutura (Ctrl+Shift+E)"
-                    className={`border-l px-2.5 py-1.5 text-xs transition ${isDark ? "border-white/10" : "border-black/10"} ${view === "outline" ? "bg-indigo-500/20 text-indigo-300" : isDark ? "text-slate-400 hover:bg-white/5" : "text-slate-500 hover:bg-black/5"}`}
-                  >
-                    Estrutura
-                  </button>
-                </div>
                 {view === "map" && (
                   <button
                     onClick={() => setShowLayoutModal(true)}
@@ -2285,9 +2271,10 @@ export default function App() {
                       }}
                       className={`flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs ${btn} ${searchOpen ? "border-indigo-400 bg-indigo-500/15 text-indigo-300" : ""}`}
                       title="Buscar nós (Ctrl+F)"
+                      aria-label="Buscar"
                     >
                       <Icon name="search" size={14} />
-                      Buscar
+                      <span className="hidden 2xl:inline">Buscar</span>
                     </button>
                     {searchOpen && (
                       <div
