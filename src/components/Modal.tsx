@@ -22,9 +22,10 @@ const WIDTHS: Record<ModalSize, string> = {
   xl: "max-w-2xl",
   "2xl": "max-w-3xl",
   "3xl": "max-w-4xl",
+  "4xl": "max-w-5xl",
 };
 
-export type ModalSize = "sm" | "md" | "lg" | "xl" | "2xl" | "3xl";
+export type ModalSize = "sm" | "md" | "lg" | "xl" | "2xl" | "3xl" | "4xl";
 
 export interface ModalProps {
   open: boolean;

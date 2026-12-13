@@ -103,6 +103,7 @@ import { NodeToolbar } from "./components/NodeToolbar";
 import { OutlineView } from "./components/OutlineView";
 import { PresentationView } from "./components/PresentationView";
 import { PrintSheet } from "./components/PrintSheet";
+import { Library } from "./components/Library";
 import { Inspector } from "./components/Inspector";
 import { Sidebar } from "./components/Sidebar";
 import { RecoveryDialog } from "./components/RecoveryDialog";
@@ -160,6 +161,7 @@ const SHORTCUTS: { keys: string; action: string }[] = [
   { keys: "Ctrl+Shift+E", action: "Alternar mapa / estrutura" },
   { keys: "Ctrl+.", action: "Modo foco (sair com Esc)" },
   { keys: "Ctrl+Shift+A", action: "Apresentar o mapa" },
+  { keys: "Ctrl+Shift+B", action: "Abrir a biblioteca de mapas" },
   { keys: "F", action: "Ajustar o mapa à tela" },
 ];
 
@@ -350,6 +352,8 @@ export default function App() {
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [editField, setEditField] = useState<"title" | "note" | "markdown">("title");
+  // Nó que a biblioteca pediu para abrir: aplicado depois que o mapa carrega.
+  const pendingFocusRef = useRef<string | null>(null);
 
   // Collapse state — inicializado do mapa ativo e persistido nele
   const [collapsed, setCollapsed] = useState(() => new Set<string>(map.collapsedIds ?? []));
@@ -395,6 +399,8 @@ export default function App() {
   const [focusMode, setFocusMode] = useState(false);
   // Apresentação nó a nó (Ctrl+Shift+A). Camada de leitura, não altera o mapa.
   const [presenting, setPresenting] = useState(false);
+  // Biblioteca de mapas (Ctrl+Shift+B): favoritos, pastas, busca e miniaturas.
+  const [libraryOpen, setLibraryOpen] = useState(false);
 
   // UI states
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -660,8 +666,12 @@ export default function App() {
 
   // ── Fit to view on map change ────────────────────────
   // fitView lê refs e estado derivado; incluí-lo nas deps reexecutaria a cada render.
+  // Quando a biblioteca pede um nó, o foco nele vence o "ajustar à tela".
   useEffect(() => {
-    requestAnimationFrame(fitView);
+    requestAnimationFrame(() => {
+      if (applyPendingFocus()) return;
+      fitView();
+    });
   }, [map.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Theme helpers ────────────────────────────────────
@@ -1566,6 +1576,118 @@ export default function App() {
     setEditId(null);
   }
 
+  // ── Biblioteca de mapas ──────────────────────────────
+  // Centraliza um nó depois que o mapa/canvas está pronto. Usado ao trocar de
+  // mapa pela biblioteca e quando o nó está no mapa já aberto.
+  function applyPendingFocus(): boolean {
+    const nodeId = pendingFocusRef.current;
+    if (!nodeId) return false;
+    const current = wsRef.current;
+    const active = current.maps.find((entry) => entry.id === current.active);
+    const node = active?.nodes.find((entry) => entry.id === nodeId);
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!node || !rect) return false;
+    pendingFocusRef.current = null;
+    const zoom = 1.2;
+    setVp({ x: rect.width / 2 - node.x * zoom, y: rect.height / 2 - node.y * zoom, zoom });
+    setSel(new Set([node.id]));
+    return true;
+  }
+
+  function openMapFromLibrary(mapId: string) {
+    setLibraryOpen(false);
+    if (mapId !== map.id) switchMap(mapId);
+  }
+
+  function openNodeFromLibrary(mapId: string, nodeId: string) {
+    setLibraryOpen(false);
+    pendingFocusRef.current = nodeId;
+    // O nó selecionado precisa do canvas: se estava na estrutura, volta ao mapa.
+    if (view !== "map") changeView("map");
+    if (mapId !== map.id) {
+      switchMap(mapId);
+      return;
+    }
+    requestAnimationFrame(() => {
+      if (!applyPendingFocus()) fitView();
+    });
+  }
+
+  function toggleFavoriteMap(mapId: string) {
+    setWs((w) => ({
+      ...w,
+      maps: w.maps.map((entry) => {
+        if (entry.id !== mapId) return entry;
+        if (entry.favorite) {
+          const next = { ...entry };
+          delete next.favorite;
+          return next;
+        }
+        return { ...entry, favorite: true };
+      }),
+    }));
+  }
+
+  function setMapFolder(mapId: string, folderId: string | null) {
+    setWs((w) => ({
+      ...w,
+      maps: w.maps.map((entry) => {
+        if (entry.id !== mapId) return entry;
+        if (!folderId) {
+          const next = { ...entry };
+          delete next.folderId;
+          return next;
+        }
+        return { ...entry, folderId };
+      }),
+    }));
+  }
+
+  function createFolder(name: string): string | null {
+    const trimmed = name.trim();
+    if (!trimmed) return null;
+    const folder = { id: uid("folder"), name: trimmed.slice(0, 80) };
+    setWs((w) => ({ ...w, folders: [...(w.folders ?? []), folder] }));
+    return folder.id;
+  }
+
+  function renameFolder(folderId: string, name: string) {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    setWs((w) => ({
+      ...w,
+      folders: (w.folders ?? []).map((entry) =>
+        entry.id === folderId ? { ...entry, name: trimmed.slice(0, 80) } : entry,
+      ),
+    }));
+  }
+
+  async function deleteFolder(folderId: string) {
+    const current = wsRef.current;
+    const folder = (current.folders ?? []).find((entry) => entry.id === folderId);
+    if (!folder) return;
+    const count = current.maps.filter((entry) => entry.folderId === folderId).length;
+    const confirmed = await askConfirm({
+      title: "Excluir pasta",
+      message:
+        `Excluir a pasta "${folder.name}"?` +
+        (count > 0 ? ` ${count === 1 ? "O mapa dela volta" : `Os ${count} mapas dela voltam`} para "Sem pasta".` : ""),
+      confirmLabel: "Excluir pasta",
+      danger: true,
+    });
+    if (!confirmed) return;
+    setWs((w) => ({
+      ...w,
+      folders: (w.folders ?? []).filter((entry) => entry.id !== folderId),
+      maps: w.maps.map((entry) => {
+        if (entry.folderId !== folderId) return entry;
+        const next = { ...entry };
+        delete next.folderId;
+        return next;
+      }),
+    }));
+  }
+
   // ── Keyboard shortcuts ───────────────────────────────
   // O listener é registrado uma única vez, mas sempre chama o handler do render
   // atual (via ref). Sem isso, as closures ficavam presas ao primeiro render e
@@ -1586,7 +1708,8 @@ export default function App() {
     !!attachModal ||
     !!nodeAttachModal ||
     !!confirmRequest ||
-    presenting;
+    presenting ||
+    libraryOpen;
   const keyHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {});
   useEffect(() => {
     keyHandlerRef.current = (e: KeyboardEvent) => {
@@ -1607,6 +1730,14 @@ export default function App() {
       // A apresentação cuida das próprias teclas (setas, Esc, Home/End); nenhum
       // atalho do canvas age por trás dela.
       if (presenting) return;
+
+      // Biblioteca: funciona como alternador mesmo aberta.
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        if (libraryOpen) setLibraryOpen(false);
+        else if (!modalOpenRef.current) setLibraryOpen(true);
+        return;
+      }
 
       // O painel de atalhos precisa funcionar como alternador mesmo aberto.
       if ((e.ctrlKey || e.metaKey) && e.key === "/") {
@@ -2221,6 +2352,15 @@ export default function App() {
                 </button>
               </div>
               <div className="flex flex-wrap items-center justify-end gap-1.5">
+                <button
+                  onClick={() => setLibraryOpen(true)}
+                  className={`hidden sm:flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs ${btn}`}
+                  title="Biblioteca de mapas (Ctrl+Shift+B)"
+                  aria-label="Biblioteca"
+                >
+                  <Icon name="grid" size={14} />
+                  <span className="hidden 2xl:inline">Biblioteca</span>
+                </button>
                 <button
                   onClick={() => setFocusMode(true)}
                   className={`hidden sm:flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs ${btn}`}
@@ -3069,6 +3209,22 @@ export default function App() {
           </div>
         </>
       )}
+
+      {/* ─── BIBLIOTECA ─────────────────────────────── */}
+      <Library
+        open={libraryOpen}
+        isDark={isDark}
+        workspace={ws}
+        activeMapId={map.id}
+        onClose={() => setLibraryOpen(false)}
+        onOpenMap={openMapFromLibrary}
+        onOpenNode={openNodeFromLibrary}
+        onToggleFavorite={toggleFavoriteMap}
+        onSetFolder={setMapFolder}
+        onCreateFolder={createFolder}
+        onRenameFolder={renameFolder}
+        onDeleteFolder={(folderId) => void deleteFolder(folderId)}
+      />
 
       {/* ─── CREATE MAP MODAL ───────────────────────── */}
       <Modal
