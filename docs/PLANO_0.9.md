@@ -279,12 +279,16 @@ espaço em disco e limpeza de órfãos. Só entra se o uso real mostrar necessid
   A apresentação não tem slides nem transições — cada tópico é uma tela.
 - **Verificação**: 334 testes verdes (40 novos: 18 do núcleo do outline, 7 do alternador/edição no
   editor, 3 do foco, 3 da apresentação, 6 da folha de impressão e 3 do PDF na interface). Bundle:
-  434,94 kB (gzip 135,70 kB). No navegador (Edge headless via CDP, mapa real `APAservices`):
+  434,70 kB (gzip 135,67 kB). No navegador (Edge headless via CDP, mapa real `APAservices`):
   estrutura com 14 tópicos e profundidades corretas, `Enter`/`Tab` em DOM real, apresentação com
   caminho e progresso, foco escondendo o cabeçalho e PDF de **1 página A4 deitada** (841,92 ×
   594,96 pt). Nenhuma permissão Tauri foi tocada.
+- **Cabeçalho**: com os controles novos (foco, apresentar e alternador), o título era espremido em
+  1440 px. O alternador virou um botão único (o rótulo diz o destino), "Foco" e "Buscar" ficam só
+  com ícone no tamanho padrão da janela (o texto volta em telas ≥1536 px) e o cabeçalho quebra linha
+  em vez de cortar o título: uma linha em 1440 px, três em 1024 px.
 - **Instalador da 0.9.5** (não assinado): `src-tauri/target/release/bundle/nsis/APAMIND_0.9.5_x64-setup.exe`,
-  2.514.855 bytes, SHA-256 `39E5DA58A20A583489D4BF48610382E653ECBB87C45049257990D2BFCD5B8A78`.
+  2.518.775 bytes, SHA-256 `3EC603FD140C683CE7F28DBAD03B8B6021D7E1B2BAF4AA34DBAC308D5B82682F`.
 - Branch `feat/0.9.5` publicada (empilhada na `feat/0.9.4`); PR a abrir em
   `https://github.com/AndreolliAraujo/APAMIND/pull/new/feat/0.9.5`.
 - Próxima: **0.9.6 (B2 + D2 — biblioteca de mapas)**, depois de validar a 0.9.5 instalada.
