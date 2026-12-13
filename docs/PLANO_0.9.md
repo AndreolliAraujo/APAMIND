@@ -402,9 +402,15 @@ espaço em disco e limpeza de órfãos. Só entra se o uso real mostrar necessid
   temas.
 - **Instalador** (não assinado): `src-tauri/target/release/bundle/nsis/APAMIND_0.9.8_x64-setup.exe`,
   2.525.890 bytes, SHA-256 `48C070553D7D6EA1375E059BED35EFF6D836F5C2946963495B12F0DE54B6904A`.
-- **Housekeeping**: as branches remotas já contidas em `main` (0.9.0 → 0.9.7, `fix/*`, `docs/*`) foram
-  apagadas depois do merge, mantendo `main` e as tags `rollback/pre-*`. A 0.9.8 ganhou a primeira Release
-  publicada desde a v0.7.4, com o instalador anexado e o SHA-256 nas notas.
+- **Housekeeping**: as branches remotas já contidas em `main` (0.9.0 → 0.9.7, `fix/*`, `docs/*`)
+  foram apagadas depois do merge — `git push origin --delete` nas 12 que existiam, mais as locais;
+  ficaram `main` e as tags. A 0.9.8 ganhou a primeira Release publicada desde a v0.7.4, com o
+  instalador anexado e o SHA-256 nas notas.
+- **PR #9** (`feat/0.9.8` → `main`): commit de código `8fc1f9b`, de release `67acea7`; CI verde no PR e
+  **mesclado em 2026-12-13** no merge commit `6d50abe`, com o push em `main` também verde.
+- **Release v0.9.8**: `https://github.com/AndreolliAraujo/APAMIND/releases/tag/v0.9.8`, com
+  `APAMIND_0.9.8_x64-setup.exe` anexado. O download foi conferido: 2.525.890 bytes e o mesmo SHA-256
+  do arquivo local.
 - Próxima: o teste da 0.9.8 instalada e, depois, a decisão sobre a 0.10.0 (anexos gerenciados), que segue
   condicional ao uso real.
 
