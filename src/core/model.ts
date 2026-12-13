@@ -158,14 +158,41 @@ export interface MMap {
   layoutPreset?: LayoutPresetId;
   // Tema próprio do mapa (claro/escuro + fundo); ausente = herda o atual.
   theme?: MapTheme;
+  // Marcação da biblioteca (0.9.6). Opcionais: mapa antigo abre igual.
+  favorite?: boolean;
+  folderId?: string;
   nodes: MNode[];
   edges: MEdge[];
   collapsedIds?: string[];
 }
 
+/** Pasta simples da biblioteca (um nível, sem árvore). */
+export interface MapFolder {
+  id: string;
+  name: string;
+}
+
 export interface Workspace {
   active: string;
   maps: MMap[];
+  folders?: MapFolder[];
+}
+
+/** Normaliza a lista de pastas vinda do armazenamento/importação. */
+export function sanitizeFolders(raw: unknown): MapFolder[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const folders: MapFolder[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const candidate = item as { id?: unknown; name?: unknown };
+    const id = typeof candidate.id === "string" ? candidate.id.trim() : "";
+    const name = typeof candidate.name === "string" ? candidate.name.trim() : "";
+    if (!id || !name || seen.has(id) || folders.length >= 200) continue;
+    seen.add(id);
+    folders.push({ id, name: name.slice(0, 80) });
+  }
+  return folders;
 }
 
 export const TEMPLATES: TemplateName[] = [

@@ -4,6 +4,7 @@
 import {
   SCHEMA_VERSION,
   legacyLinksToAttachments,
+  sanitizeFolders,
   sanitizeMapTheme,
   uid,
   type EdgeStyle,
@@ -46,6 +47,10 @@ export function migrateWorkspace(ws: Workspace): Workspace {
     return { active: m.id, maps: [m] };
   }
   // Garante defaults seguros em cada mapa/no
+  // Pastas da biblioteca (0.9.6): opcionais e de um nível. Pasta inexistente é
+  // descartada do mapa em vez de deixá-lo preso a uma referência morta.
+  const folders = sanitizeFolders(ws.folders);
+  const folderIds = new Set(folders.map((folder) => folder.id));
   const maps = ws.maps.map((m) => {
     const theme = sanitizeMapTheme(m.theme);
     return {
@@ -56,6 +61,8 @@ export function migrateWorkspace(ws: Workspace): Workspace {
       schemaVersion: SCHEMA_VERSION,
       ...(m.layoutPreset ? { layoutPreset: m.layoutPreset } : {}),
       ...(theme ? { theme } : {}),
+      ...(m.favorite === true ? { favorite: true } : {}),
+      ...(typeof m.folderId === "string" && folderIds.has(m.folderId) ? { folderId: m.folderId } : {}),
       nodes: (m.nodes || []).map((n) => ({
         ...n,
         // Campos opcionais adicionados em versoes posteriores
@@ -79,7 +86,7 @@ export function migrateWorkspace(ws: Workspace): Workspace {
     };
   });
   const activeId = ws.active && maps.some((m) => m.id === ws.active) ? ws.active : (maps[0]?.id ?? "");
-  return { active: activeId, maps };
+  return { active: activeId, maps, ...(folders.length ? { folders } : {}) };
 }
 
 export function parseStoredWorkspace(raw: string, source: string): Workspace {

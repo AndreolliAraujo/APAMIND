@@ -168,6 +168,28 @@ export function validateWorkspaceIntegrity(ws: Workspace): WorkspaceIssue[] {
     return issues;
   }
 
+  // Pastas da biblioteca (0.9.6): opcionais, de um nível, com id único.
+  const folderIds = new Set<string>();
+  if (ws.folders !== undefined) {
+    if (!Array.isArray(ws.folders)) {
+      add("bad-folders", "Campo folders deve ser lista.", "folders");
+    } else {
+      ws.folders.forEach((folder, fi) => {
+        const fat = `folders[${fi}]`;
+        if (!folder || typeof folder !== "object") {
+          add("bad-folder", "Pasta inválida.", fat);
+          return;
+        }
+        if (typeof folder.id !== "string" || folder.id === "") add("bad-folder-id", "Pasta sem id.", `${fat}.id`);
+        else if (folderIds.has(folder.id))
+          add("duplicate-folder-id", `Id de pasta duplicado: ${folder.id}.`, `${fat}.id`);
+        else folderIds.add(folder.id);
+        if (typeof folder.name !== "string" || folder.name.trim() === "")
+          add("bad-folder-name", "Pasta sem nome.", `${fat}.name`);
+      });
+    }
+  }
+
   const mapIds = new Set<string>();
   ws.maps.forEach((map, mi) => {
     const at = `maps[${mi}]`;
@@ -180,6 +202,13 @@ export function validateWorkspaceIntegrity(ws: Workspace): WorkspaceIssue[] {
     else mapIds.add(map.id);
 
     if (typeof map.title !== "string") add("bad-map-title", "Mapa sem título.", `${at}.title`);
+    if (map.favorite !== undefined && typeof map.favorite !== "boolean")
+      add("bad-map-favorite", "Campo favorite deve ser booleano.", `${at}.favorite`);
+    if (map.folderId !== undefined) {
+      if (typeof map.folderId !== "string") add("bad-map-folder", "Campo folderId deve ser texto.", `${at}.folderId`);
+      else if (!folderIds.has(map.folderId))
+        add("unknown-map-folder", `Pasta inexistente: ${map.folderId}.`, `${at}.folderId`);
+    }
     if (!Array.isArray(map.nodes)) {
       add("bad-nodes", "Campo nodes deve ser lista.", `${at}.nodes`);
       return;
