@@ -294,3 +294,46 @@ espaço em disco e limpeza de órfãos. Só entra se o uso real mostrar necessid
   `https://github.com/AndreolliAraujo/APAMIND/pull/new/feat/0.9.5`.
 - Próxima: **0.9.6 (B2 + D2 — biblioteca de mapas)**, depois de validar a 0.9.5 instalada.
 
+## 0.9.6 — registros de execução
+
+- **2026-12-12** — tag `rollback/pre-0.9.6` criada em `b65373e`; branch `feat/0.9.6` (empilhada na
+  0.9.5).
+- **B2 (biblioteca)** entregue em dois blocos, cada um com `npm run ci` verde:
+  1. **Campos opcionais no workspace** (`0e0628c`): `map.favorite`, `map.folderId` e
+     `workspace.folders` (`{ id, name }`). O contrato em `docs/contracts/workspace.schema.json` foi
+     atualizado (inclusive os modelos que faltavam na enumeração) e a integridade passou a recusar
+     pastas repetidas/sem id/sem nome, `favorite` não booleano e `folderId` apontando para pasta
+     inexistente. A migração preserva os campos e **descarta** o `folderId` morto: `migrateWorkspace`
+     reconstrói os mapas campo a campo, então o que não fosse explicitamente copiado sumiria no
+     próximo salvamento — daí os testes de ida e volta.
+  2. **Tela da biblioteca** (`3573641`): modal com grade/lista (preferência no `localStorage`, não no
+     workspace), busca global no título do mapa, título do nó, nota, Markdown e itens de checklist,
+     com normalização de acentos; resultados de tópicos mostram mapa e trecho e abrem o mapa já no nó
+     (centraliza, seleciona e aplica zoom 120%). Favoritos sem abrir o mapa, pastas de um nível com
+     criar/renomear/excluir (excluir pede confirmação e devolve os mapas para "Sem pasta"), filtros e
+     faixa de recentes. `src/core/library.ts` é puro (filtro, ordenação, recentes, busca) e
+     `MapThumbnail` desenha a miniatura a partir de nós e conexões, sem captura de tela.
+- **D2 (extração, parcial)** (`bcc36c1` + `44e055f`): a barra superior saiu do `App` para
+  `src/components/AppHeader.tsx` (interface explícita de props e callbacks, testada); o `App` caiu de
+  3.983 para 3.557 linhas e o `MapThumbnail` ficou memoizado. A extração do `Canvas` foi **cortada**:
+  levaria arrasto, conexão, laço e minimapa para um componente novo sem ganho medido, com risco
+  alto no editor; fica como dívida junto de `EdgeLayer`.
+- **Decisões de escopo**: recentes usam o `ts` do mapa (última alteração), sem campo novo de "última
+  abertura"; pastas têm um nível; a busca limita os tópicos a 30 resultados; favorito/pasta são
+  metadados do workspace e não entram no desfazer por mapa; excluir pasta nunca apaga mapa.
+- **Verificação**: 375 testes verdes em 37 arquivos (41 novos: 6 dos campos novos, 12 do núcleo da
+  biblioteca, 9 do componente, 4 da integração no editor, 10 da barra superior). Bundle: 453,33 kB
+  (gzip 140,70 kB). No navegador (Edge headless via CDP, 24 mapas reais): 24 cartões, 5 favoritos,
+  8 mapas na pasta "Clientes", busca "orcamento" achando "Orçamento confidencial" em ~51 ms, abertura
+  do nó no mapa certo (zoom 120%, selecionado), alternância grade/lista lembrada, exclusão de pasta
+  devolvendo o mapa para "Sem pasta". Cabeçalho em 1440 px: uma linha, 55 px, sem transbordo; em
+  1024 px quebra em três linhas em vez de cortar o título. Nenhuma permissão Tauri foi tocada e
+  nenhuma dependência entrou.
+- **Instalador da 0.9.6** (não assinado): `src-tauri/target/release/bundle/nsis/APAMIND_0.9.6_x64-setup.exe`,
+  2.526.509 bytes, SHA-256 `B1FA79CA844D877C6EF6F1823B7092E0D596268C04FC1BDFDE40BFB08D590FC2`.
+- Branch `feat/0.9.6` publicada (empilhada na `feat/0.9.5`); PR a abrir em
+  `https://github.com/AndreolliAraujo/APAMIND/pull/new/feat/0.9.6`.
+- Próxima: **0.10.0 é condicional** (anexos gerenciados) — só entra se o uso real da biblioteca e da
+  apresentação mostrar necessidade; caso contrário, a série 0.9 fecha na 0.9.6 e o próximo passo é
+  validar os instaladores e abrir/mergear a pilha de PRs.
+

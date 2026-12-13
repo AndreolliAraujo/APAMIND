@@ -1,5 +1,56 @@
 # Changelog
 
+## 0.9.6 — 2026-12-12
+
+Biblioteca de mapas: favoritos, pastas simples, miniaturas, grade/lista e busca global por título,
+nota e checklist, levando direto ao nó. Os campos novos do workspace são opcionais e mapas antigos
+abrem e salvam exatamente como antes; nenhuma permissão Tauri foi ampliada e nenhuma dependência
+entrou.
+
+### Biblioteca
+
+- **Abrir**: botão no cabeçalho (ícone de grade) e `Ctrl+Shift+B`. A tela lista todos os mapas e
+  lembra se a última visualização foi grade ou lista.
+- **Busca global**: procura no título do mapa, título do nó, nota (inclusive o texto longo em
+  Markdown) e itens de checklist, ignorando acentos e caixa. Resultados de tópicos mostram mapa e
+  trecho; clicar abre o mapa certo, centraliza o nó e o seleciona. Medido com 24 mapas: ~50 ms do
+  texto digitado até o resultado.
+- **Favoritos**: estrela em cada cartão (sem abrir o mapa) e filtro "Favoritos".
+- **Pastas**: um nível, com criar, renomear e excluir. Excluir pede confirmação e devolve os mapas
+  para "Sem pasta" (nada é apagado). Cada cartão tem um seletor de pasta.
+- **Recentes**: os quatro mapas alterados por último, pelo `ts` do próprio mapa.
+- **Miniaturas**: desenhadas na hora a partir dos nós e conexões (pontos e linhas), sem captura de
+  tela e sem depender do canvas montado; o componente é memoizado.
+- **Grade/lista**: alternância no cabeçalho da biblioteca, com a escolha guardada no armazenamento
+  local (é preferência de tela, não do workspace).
+
+### Workspace (campos opcionais)
+
+- `map.favorite` (booleano) e `map.folderId` (texto) opcionais; `workspace.folders` é a lista de
+  pastas `{ id, name }`.
+- A migração preserva os campos e **descarta** `folderId` que aponte para pasta inexistente, além
+  de pastas repetidas, sem id ou sem nome. O validador de integridade passou a acusar esses casos.
+- `docs/contracts/workspace.schema.json` atualizado (inclui as pastas, os dois campos e os modelos
+  que faltavam na enumeração). Nenhum `schemaVersion` novo: tudo é opcional.
+
+### D2 (extração)
+
+- `App.tsx` caiu de 3.983 para 3.557 linhas com a extração da barra superior para
+  `src/components/AppHeader.tsx`; título, busca de nós, zoom e diálogos continuam no `App`.
+- A extração do `Canvas` ficou **cortada** nesta versão: exigiria mover os handlers de arrasto,
+  conexão, laço e minimapa sem ganho medido, com risco alto para o editor. Fica registrada como
+  dívida, junto de `EdgeLayer`.
+
+### Verificação
+
+- 375 testes verdes em 37 arquivos: 6 dos campos novos, 12 do núcleo da biblioteca, 9 do componente
+  da biblioteca, 4 da integração no editor, 9 da barra superior e os 335 anteriores.
+- Conferência no navegador (Edge headless via CDP) com 24 mapas: 24 cartões, 5 favoritos, 8 mapas na
+  pasta "Clientes", busca "orcamento" encontrando "Orçamento confidencial" em ~51 ms, abertura do nó
+  no mapa certo com zoom 120% e seleção, lista/grade alternando. Cabeçalho em 1440 px: uma linha,
+  55 px de altura, sem transbordo horizontal.
+- Bundle: 453,33 kB (gzip 140,70 kB).
+
 ## 0.9.5 — 2026-12-12
 
 Ler e apresentar: a mesma árvore do mapa agora tem uma visão de estrutura editável, modo foco,

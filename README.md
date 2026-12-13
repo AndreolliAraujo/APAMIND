@@ -1,4 +1,4 @@
-# ApaMind 0.9.5
+# ApaMind 0.9.6
 
 Editor local de mapas mentais para Windows, macOS e Linux. O workspace fica no armazenamento
 local do aplicativo; links HTTP(S) abrem no navegador padrão e anexos locais são abertos pelo
@@ -50,7 +50,8 @@ npm.cmd run ci        # typecheck + lint + format + test + build
 ```
 
 A suíte cobre persistência/recuperação, segurança de anexos, importação/exportação, operações de
-mapa, referências entre mapas e um teste de componente do fluxo de atalhos. O CI
+mapa, referências entre mapas, o núcleo da biblioteca (busca, filtros, ordenação) e testes de
+componente dos fluxos principais (atalhos, outline, impressão, biblioteca, barra superior). O CI
 (`.github/workflows/ci.yml`) repete esses portões em push e pull request, e ainda roda
 `npm audit --omit=dev`. O build desktop roda sob demanda em `.github/workflows/desktop.yml`
 (`cargo check` no Windows).
@@ -85,7 +86,7 @@ neste ambiente o esbuild falha ao remover temporários na pasta padrão do Windo
 desktop, o instalador sai em `src-tauri\target\release\bundle\nsis\`. O primeiro build Rust pode
 levar vários minutos.
 
-A configuração do app está em `src-tauri/tauri.conf.json`: nome `APAMIND`, versão `0.9.5`,
+A configuração do app está em `src-tauri/tauri.conf.json`: nome `APAMIND`, versão `0.9.6`,
 identificador `com.apamind.desktop`. O direcionamento do bundle Windows fica em
 `src-tauri/tauri.windows.conf.json` (somente `nsis`, com `installMode: currentUser`), usando a
 configuração por plataforma do Tauri. Os instaladores são artefatos locais; este repositório não
@@ -120,7 +121,7 @@ src/
 ├── ui/         tokens visuais (paletas, formas, classes semânticas, rótulos)
 ├── components/ Modal, ConfirmDialog, Toast, Icon, NodeView, NodeToolbar, Inspector, Sidebar,
 │               AttachmentDialogs, AttachmentPreview, TemplatePreview, AppControls, RecoveryDialog,
-│               OutlineView, PresentationView, PrintSheet
+│               AppHeader, Library, MapThumbnail, OutlineView, PresentationView, PrintSheet
 └── App.tsx     interface: canvas, estado do workspace, modais e atalhos
 ```
 
@@ -144,6 +145,9 @@ src/
   "salvar como" do sistema no desktop.
 - Leitura: alternador **Mapa / Estrutura** (`Ctrl+Shift+E`) com outline editável por teclado, modo
   foco (`Ctrl+.`) e apresentação nó a nó (`Ctrl+Shift+A`, setas e `Esc`).
+- Biblioteca (`Ctrl+Shift+B`): favoritos, pastas de um nível, miniaturas desenhadas dos nós,
+  grade/lista e busca global no título e no conteúdo dos nós — o resultado abre o mapa já no nó
+  encontrado.
 - Temas, fundos, busca, sidebar e minimapa.
 
 Para intercambiar mapas com todas as informações, use JSON ou Backup Total. Markdown é um formato
