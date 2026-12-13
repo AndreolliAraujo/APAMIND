@@ -70,7 +70,8 @@
         "tone": { "type": "integer", "minimum": 0 },
         "shape": { "enum": ["card", "rect", "circle", "capsule", "hex"] },
         "scale": { "type": "number" },
-        "borderColor": { "type": "string" }
+        "borderColor": { "type": "string" },
+        "lineColor": { "type": "string", "description": "Cor propria das conexoes que saem do no; ausente = tom." }
       }
     },
     "edge": {
