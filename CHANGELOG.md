@@ -16,7 +16,7 @@ exatamente como antes; nenhuma permissão Tauri foi ampliada e nenhuma dependên
   nos nós sem ícone, em que "cor do ícone" só alterava a conexão.
 - O alvo **Borda** mantém o seletor nativo de cor; **Linha** ganhou o mesmo seletor. O botão `↺`
   volta a linha a seguir o ícone e a borda ao padrão. A migração, a importação e o validador de
-  integridade conhecem o campo novo; mapas sem ele não ganham a chave.
+  integridade conhecem o campo novo; no mapa sem ele, nada é inventado (o valor é omitido).
 - A cor de linha vale para o canvas. As exportações SVG, PNG, HTML e impressão continuam com as
   conexões neutras, como já acontecia com o tom — o formato exportado não mudou.
 
