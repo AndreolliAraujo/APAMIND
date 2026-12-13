@@ -3227,8 +3227,8 @@ export default function App() {
           </button>
         </div>
         <p className={`mt-3 text-[11px] ${isDark ? "text-slate-500" : "text-slate-400"}`}>
-          No PDF, o mapa é reduzido para caber em uma página A4 deitada. Escolha "Salvar como PDF" na janela de
-          impressão do sistema.
+          No PDF, o mapa é reduzido para caber em uma página A4 deitada. Escolha "Salvar como PDF" e desmarque
+          "Cabeçalhos e rodapés" para não sair a data e o endereço na folha.
         </p>
       </Modal>
 

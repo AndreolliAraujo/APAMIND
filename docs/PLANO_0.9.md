@@ -270,6 +270,7 @@ espaço em disco e limpeza de órfãos. Só entra se o uso real mostrar necessid
      CSS de impressão; o botão "PDF (Imprimir)" chama `window.print()` e o usuário escolhe "Salvar
      como PDF". Sem biblioteca nova. O mapa é reduzido para uma página A4 deitada e imprime título,
      nota, dois itens do checklist e contagem de anexos; o Minimalista usa o fundo e as medidas dele.
+     O diálogo lembra de desmarcar "Cabeçalhos e rodapés" (o WebView2 os inclui por padrão).
 - **Correção nascida da conferência**: em mapas reais, um nó pode ter duas ou três conexões de
   entrada. Ao rebaixar/promover, a conexão que define o pai podia ir para depois de outra e o nó
   trocava de pai na leitura. Agora essa conexão fica sempre antes das demais que apontam para o nó.
@@ -279,7 +280,7 @@ espaço em disco e limpeza de órfãos. Só entra se o uso real mostrar necessid
   A apresentação não tem slides nem transições — cada tópico é uma tela.
 - **Verificação**: 334 testes verdes (40 novos: 18 do núcleo do outline, 7 do alternador/edição no
   editor, 3 do foco, 3 da apresentação, 6 da folha de impressão e 3 do PDF na interface). Bundle:
-  434,70 kB (gzip 135,67 kB). No navegador (Edge headless via CDP, mapa real `APAservices`):
+  434,75 kB (gzip 135,71 kB). No navegador (Edge headless via CDP, mapa real `APAservices`):
   estrutura com 14 tópicos e profundidades corretas, `Enter`/`Tab` em DOM real, apresentação com
   caminho e progresso, foco escondendo o cabeçalho e PDF de **1 página A4 deitada** (841,92 ×
   594,96 pt). Nenhuma permissão Tauri foi tocada.
@@ -288,7 +289,7 @@ espaço em disco e limpeza de órfãos. Só entra se o uso real mostrar necessid
   com ícone no tamanho padrão da janela (o texto volta em telas ≥1536 px) e o cabeçalho quebra linha
   em vez de cortar o título: uma linha em 1440 px, três em 1024 px.
 - **Instalador da 0.9.5** (não assinado): `src-tauri/target/release/bundle/nsis/APAMIND_0.9.5_x64-setup.exe`,
-  2.518.775 bytes, SHA-256 `3EC603FD140C683CE7F28DBAD03B8B6021D7E1B2BAF4AA34DBAC308D5B82682F`.
+  2.520.313 bytes, SHA-256 `E78583E1A8105A3083C25A443D0D0F290841A912415C52D4A7AF8572C8E06C7A`.
 - Branch `feat/0.9.5` publicada (empilhada na `feat/0.9.4`); PR a abrir em
   `https://github.com/AndreolliAraujo/APAMIND/pull/new/feat/0.9.5`.
 - Próxima: **0.9.6 (B2 + D2 — biblioteca de mapas)**, depois de validar a 0.9.5 instalada.
